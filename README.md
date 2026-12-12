@@ -144,9 +144,9 @@ A task is finished when its status is `task_postprocess_end`, with `pexit` `"0"`
 | Audio | Speech            | `text-to-speech`                    | `elevenlabs/eleven-v4`           |
 | Audio | Music             | `text-to-music`, `music-generation` | `elevenlabs/text-to-music-v2-5`  |
 | Audio | Transcribe        | `speech-to-text`                    | `elevenlabs/speech-to-text`      |
-| Chat  |                   | the Wiro LLM gateway                | `openai/gpt-5-4-nano`            |
+| Chat  |                   | the Wiro LLM gateway                | `openai/gpt-6-luna`              |
 
-**Change model** on any tool lists the other models of its categories with their prices. Links can open a tool on a model and a file: `/image?tab=edit&model=openai/gpt-image-2&image=https://...`
+**Change model** on any tool lists the other models of its categories with their prices. Links can open a tool on a model and a file: `/image?tab=edit&model=openai/gpt-image-2-6-sunburst&image=https://...`
 
 ### Customize
 

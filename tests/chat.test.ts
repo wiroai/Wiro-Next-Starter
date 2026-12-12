@@ -16,9 +16,9 @@ const CHAT = 'http://localhost/api/chat';
 const GATEWAY_MODELS = {
   data: [
     {
-      id: 'openai/gpt-5-4-nano',
-      name: '(Wiro) GPT-5.4 Nano (OpenAI)',
-      pricing: { prompt: '0.0000002', completion: '0.00000125' },
+      id: 'openai/gpt-6-luna',
+      name: '(Wiro) GPT-6 Luna (OpenAI)',
+      pricing: { prompt: '0.0000001', completion: '0.0000005' },
       supported_parameters: ['reasoning_effort', 'tools'],
       architecture: { input_modalities: ['text', 'image'] },
       capabilities: { endpoints: ['chat', 'responses'] },
@@ -48,14 +48,14 @@ describe('GET /api/chat/models', () => {
   it('lists the chat models with prices per million tokens, without the "(Wiro)" prefix', async () => {
     gateway();
     const body = await (await modelsGet()).json();
-    expect(body.defaultModel).toBe('openai/gpt-5-4-nano');
+    expect(body.defaultModel).toBe('openai/gpt-6-luna');
     expect(body.models).toEqual([
       {
-        id: 'openai/gpt-5-4-nano',
-        name: 'GPT-5.4 Nano (OpenAI)',
+        id: 'openai/gpt-6-luna',
+        name: 'GPT-6 Luna (OpenAI)',
         owner: 'openai',
-        inputPrice: 0.2,
-        outputPrice: 1.25,
+        inputPrice: 0.1,
+        outputPrice: 0.5,
         reasoning: true,
         vision: true,
       },
@@ -68,7 +68,7 @@ describe('POST /api/chat', () => {
   it('streams the reply from the gateway with the model and its cost', async () => {
     const completions = gateway(() => chatStream('Hello there.', 0.0000123));
     const response = await POST(
-      jsonRequest(CHAT, { model: 'openai/gpt-5-4-nano', messages: [userMessage('Say hello.')] }),
+      jsonRequest(CHAT, { model: 'openai/gpt-6-luna', messages: [userMessage('Say hello.')] }),
     );
 
     expect(response.status).toBe(200);
@@ -79,17 +79,17 @@ describe('POST /api/chat', () => {
       .join('');
     expect(text).toBe('Hello there.');
     expect(events.find((event) => event.type === 'start')).toMatchObject({
-      messageMetadata: { model: 'openai/gpt-5-4-nano' },
+      messageMetadata: { model: 'openai/gpt-6-luna' },
     });
     expect(events.find((event) => event.type === 'finish')).toMatchObject({
-      messageMetadata: { model: 'openai/gpt-5-4-nano', cost: 0.0000123 },
+      messageMetadata: { model: 'openai/gpt-6-luna', cost: 0.0000123 },
     });
 
     const [call] = completions();
     expect(call.url).toBe('https://llm.wiro.ai/v1/chat/completions');
     expect(headersOf(call).get('authorization')).toBe('Bearer test-key');
     const body = JSON.parse(String(call.init.body));
-    expect(body).toMatchObject({ model: 'openai/gpt-5-4-nano', stream: true, reasoning_effort: 'low' });
+    expect(body).toMatchObject({ model: 'openai/gpt-6-luna', stream: true, reasoning_effort: 'low' });
     expect(body.messages[0]).toMatchObject({ role: 'system' });
     expect(body.messages.at(-1)).toEqual({ role: 'user', content: 'Say hello.' });
   });
@@ -103,7 +103,7 @@ describe('POST /api/chat', () => {
   it('uses key:secret on the gateway for signature projects', async () => {
     vi.stubEnv('WIRO_API_SECRET', 'test-secret');
     const completions = gateway();
-    await (await POST(jsonRequest(CHAT, { model: 'openai/gpt-5-4-nano', messages: [userMessage('Hi')] }))).text();
+    await (await POST(jsonRequest(CHAT, { model: 'openai/gpt-6-luna', messages: [userMessage('Hi')] }))).text();
     expect(headersOf(completions()[0]).get('authorization')).toBe('Bearer test-key:test-secret');
   });
 
@@ -120,7 +120,7 @@ describe('POST /api/chat', () => {
         ],
       },
     ];
-    await (await POST(jsonRequest(CHAT, { model: 'openai/gpt-5-4-nano', messages }))).text();
+    await (await POST(jsonRequest(CHAT, { model: 'openai/gpt-6-luna', messages }))).text();
     const body = JSON.parse(String(completions()[0].init.body));
     expect(body.messages).toHaveLength(2);
     expect(body.messages[1]).toEqual({ role: 'user', content: 'How are you?' });
@@ -138,7 +138,7 @@ describe('POST /api/chat', () => {
   it('refuses a very long message', async () => {
     const completions = gateway();
     const response = await POST(
-      jsonRequest(CHAT, { model: 'openai/gpt-5-4-nano', messages: [userMessage('x'.repeat(8001))] }),
+      jsonRequest(CHAT, { model: 'openai/gpt-6-luna', messages: [userMessage('x'.repeat(8001))] }),
     );
     expect(response.status).toBe(400);
     expect(completions()).toHaveLength(0);
@@ -147,7 +147,7 @@ describe('POST /api/chat', () => {
   // The gateway answers a refusal with an HTTP error before any stream starts.
   const LIMIT =
     "This API key's monthly spend limit is reached ($20.00 of $20.00). It resets on December 1, 2026 at 00:00 UTC.";
-  const RULE = "This team can't use openai/gpt-5-4-nano. Model Access rules decide which models can run.";
+  const RULE = "This team can't use openai/gpt-6-luna. Model Access rules decide which models can run.";
   it.each([
     [402, 'insufficient_quota', LIMIT, 'spend_limit_reached', LIMIT],
     [403, 'permission_error', RULE, 'model_not_allowed', RULE],
@@ -167,7 +167,7 @@ describe('POST /api/chat', () => {
     ],
   ])('shows the right text for a %i %s refusal (%s)', async (status, type, message, code, shown) => {
     const completions = gateway(() => jsonResponse({ error: { message, type, param: null, code } }, status));
-    const response = await POST(jsonRequest(CHAT, { model: 'openai/gpt-5-4-nano', messages: [userMessage('Hi')] }));
+    const response = await POST(jsonRequest(CHAT, { model: 'openai/gpt-6-luna', messages: [userMessage('Hi')] }));
     const events = await uiStreamEvents(response);
     expect(events.find((event) => event.type === 'error')).toMatchObject({ errorText: shown });
     // A refusal is not sent again.
@@ -177,7 +177,7 @@ describe('POST /api/chat', () => {
   it('says when the key is missing', async () => {
     vi.stubEnv('WIRO_API_KEY', '');
     gateway();
-    const response = await POST(jsonRequest(CHAT, { model: 'openai/gpt-5-4-nano', messages: [userMessage('Hi')] }));
+    const response = await POST(jsonRequest(CHAT, { model: 'openai/gpt-6-luna', messages: [userMessage('Hi')] }));
     expect(response.status).toBe(500);
     await expect(response.text()).resolves.toMatch(/WIRO_API_KEY/);
   });

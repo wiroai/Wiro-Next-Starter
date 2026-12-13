@@ -175,7 +175,7 @@ Every code sample in the skill is also a file in `skills/wiro-nextjs/examples`, 
 
 ![The Audio page with a speech result](.github/assets/screenshot-audio.png)
 
-![The Chat page with a Markdown table from GPT-5.4 Nano](.github/assets/screenshot-chat.png)
+![The Chat page with a Markdown table from a chat model](.github/assets/screenshot-chat.png)
 
 ![The History page with three runs and their costs](.github/assets/screenshot-history.png)
 

@@ -176,6 +176,12 @@ describe('buildParams', () => {
     expect(
       buildParams(params, { ...base, inputAudio: ['https://x.test/a.mp3', 'https://x.test/b.mp3'] }).errors[0],
     ).toMatch(/takes one file/);
+    const [one, two] = ['https://x.test/w_9,h_9/a.mp3', 'https://x.test/b.mp3'];
+    expect(buildParams(params, { ...base, inputAudio: `${two}, ${two}` }).errors[0]).toMatch(/takes one file/);
+    expect(buildParams(params, { ...base, inputAudio: one })).toMatchObject({
+      errors: [],
+      params: { inputAudioUrl: one },
+    });
   });
 
   it('drops values for inputs the model does not have', () => {
@@ -192,5 +198,24 @@ describe('withDefaults', () => {
     const full = withDefaults(params, { prompt: 'A boat', inputAudioUrl: 'https://x.test/a.mp3' });
     expect(full).toMatchObject({ resolution: '480p', outscale: '2.0', inputAudio: ['https://x.test/a.mp3'] });
     expect(full).not.toHaveProperty('inputImage');
+  });
+
+  it('keeps each file once, under the input id', () => {
+    const images = normalizeParams([
+      {
+        items: [
+          { id: 'inputImage', type: 'fileinput', label: 'Image' },
+          { id: 'inputImageUrl', type: 'text', label: 'Image URL' },
+          { id: 'inputImageMultiple', type: 'multifileinput', label: 'Images' },
+          { id: 'inputImageUrlMultiple', type: 'text', label: 'Image URLs' },
+        ],
+      },
+    ]);
+    const [one, two, three] = ['https://x.test/w_9,h_9/1.png', 'https://x.test/2.png', 'https://x.test/3.png'];
+    const built = buildParams(images, { inputImage: one, inputImageMultiple: [two, three] });
+    expect(built.params).toEqual({ inputImageUrl: one, inputImageUrlMultiple: `${two},${three}` });
+    expect(withDefaults(images, built.params)).toEqual({ inputImage: [one], inputImageMultiple: [two, three] });
+    const single = buildParams(images, { inputImageMultiple: [one] });
+    expect(withDefaults(images, single.params)).toEqual({ inputImageMultiple: [one] });
   });
 });

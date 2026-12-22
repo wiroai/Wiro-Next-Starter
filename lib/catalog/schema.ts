@@ -265,6 +265,15 @@ export function isFileUrl(value: string): boolean {
   }
 }
 
+/** The addresses in a text. Commas separate them only when every part is an address: one address can hold commas. */
+function addressesIn(text: string): string[] {
+  const parts = text
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 0 && parts.every(isFileUrl) ? parts : [text];
+}
+
 export type BuildResult = {
   params: Record<string, string | string[]>;
   /** Labels of required inputs that have no value. */
@@ -304,7 +313,7 @@ export function buildParams(params: ModelParam[], values: FormValues): BuildResu
         result.errors.push(`${param.label} takes at most ${MAX_FILES} files.`);
         continue;
       }
-      if (!param.file.multiple && urls.length > 1) {
+      if (!param.file.multiple && urls.flatMap(addressesIn).length > 1) {
         result.errors.push(`${param.label} takes one file.`);
         continue;
       }
@@ -371,9 +380,14 @@ export function withDefaults(params: ModelParam[], built: Record<string, unknown
   const full: Record<string, unknown> = { ...built };
   for (const param of params) {
     if (param.file) {
-      // Price rows count files under the input's own id, also when the URL went to its twin field.
-      const twin = param.urlField ? built[param.urlField] : undefined;
-      if (full[param.id] === undefined && typeof twin === 'string' && twin) full[param.id] = twin.split(',');
+      // Files are counted under the input's own id, also when the URL went to its twin field. The twin is left out,
+      // so no file counts twice.
+      const { urlField } = param;
+      const twin = urlField ? built[urlField] : undefined;
+      if (urlField && full[param.id] === undefined && typeof twin === 'string' && twin) {
+        full[param.id] = addressesIn(twin);
+        delete full[urlField];
+      }
       continue;
     }
     if (full[param.id] !== undefined || param.sample) continue;

@@ -123,6 +123,7 @@ export function RunPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [switching, setSwitching] = useState<ModelSummary | null>(null);
   const [mediaSeconds, setMediaSeconds] = useState<number | undefined>(undefined);
+  const [uploading, setUploading] = useState<Record<string, number>>({});
   const resultRef = useRef<HTMLElement>(null);
   const config = useConfig();
   const { state, start } = useTaskRun();
@@ -173,6 +174,7 @@ export function RunPanel({
       ? quote(detail.pricing, withDefaults(detail.params, built.params), {
           promptChars: promptText.length || undefined,
           mediaSeconds,
+          uploading,
         })
       : null;
   const limit = config?.maxRunPrice ?? null;
@@ -180,6 +182,8 @@ export function RunPanel({
   const problem = !built
     ? null
     : (built.errors[0] ??
+      // The price counts images still uploading, and a run started now would go without them.
+      (detail?.params.some((param) => uploading[param.id]) ? 'Wait for the upload to finish.' : null) ??
       (built.missing.length > 0 ? `Add ${built.missing.join(', ').toLowerCase()} to run.` : null) ??
       (overLimit
         ? price?.amount === undefined
@@ -250,6 +254,7 @@ export function RunPanel({
               values={values}
               onChange={(id, value) => setValues((current) => ({ ...current, [id]: value }))}
               onMediaSeconds={setMediaSeconds}
+              onUploading={(id, count) => setUploading((current) => ({ ...current, [id]: count }))}
               idPrefix={tool?.id ?? 'playground'}
             />
           </>

@@ -32,6 +32,7 @@ type ToolItem = {
   discount?: unknown;
   taskstat?: { runcount?: unknown; successcount?: unknown; elapsedseconds?: unknown } | null;
   parameters?: unknown;
+  marketplace?: unknown;
 };
 
 export type ListSort = 'ratedusercount' | 'time' | 'relevance';
@@ -106,11 +107,14 @@ function summaryOf(item: ToolItem, pricing: PriceInfo): ModelSummary {
   };
 }
 
+/** Public models only, whatever the key can read. */
+const isPublic = (item: ToolItem): boolean => Number(item.marketplace ?? 1) === 1;
+
 function listable(item: ToolItem): ModelSummary | null {
   if (!item?.cleanslugowner && !item?.slugowner) return null;
   const pricing = pricingOf(item);
   const summary = summaryOf(item, pricing);
-  if (isHiddenModel(summary) || isLivePricing(pricing)) return null;
+  if (!isPublic(item) || isHiddenModel(summary) || isLivePricing(pricing)) return null;
   return summary;
 }
 
@@ -175,7 +179,7 @@ export function getModel(id: string): Promise<ModelDetail | null> {
     if (!item) return null;
     const pricing = pricingOf(item);
     const summary = summaryOf(item, pricing);
-    if (isHiddenModel(summary) || isLivePricing(pricing)) return null;
+    if (!isPublic(item) || isHiddenModel(summary) || isLivePricing(pricing)) return null;
     const params = normalizeParams(item.parameters);
     return { ...summary, params, pricing: { ...pricing, fileInputs: filesPerOutput(params) } };
   });

@@ -151,6 +151,18 @@ describe('getModel', () => {
     expect(calls.slice(3, 6).every((call) => headersOf(call).get('x-signature'))).toBe(true);
   });
 
+  it('shows public models only, whatever the key can read', async () => {
+    const next = toolItem({ cleanslugproject: 'p-image-next', marketplace: 0 });
+    routeFetch(({ url }) => {
+      const tool = url.endsWith('/Tool/List') ? [toolItem({ marketplace: 1 }), next] : [next];
+      return jsonResponse({ result: true, total: tool.length, tool });
+    });
+    vi.stubEnv('WIRO_API_KEY', 'test-key');
+    expect((await listCategory('test-public-only')).map((model) => model.id)).toEqual(['pruna/p-image']);
+    expect((await searchModels('test public only')).map((model) => model.id)).toEqual(['pruna/p-image']);
+    expect(await getModel('pruna/p-image-next')).toBeNull();
+  });
+
   it('returns null for models that are unknown, hidden or not a slug', async () => {
     routeFetch((call) => {
       const { slugproject } = bodyOf(call);

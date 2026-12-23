@@ -16,7 +16,7 @@ Each code block below is a file in `examples/` next to this file, at the path in
 - **The key stays on the server.** Read `WIRO_API_KEY`, plus `WIRO_API_SECRET` for a Signature project, from server environment variables. Never prefix them with `NEXT_PUBLIC_`, never import them into a client component, and never log them or send them in a response. Call Wiro from route handlers and server actions, and start server helper modules with `import 'server-only'`.
 - If the variables are missing, ask the user to create a project at https://wiro.ai/panel/project/new and set them in `.env.local` and on their host. Do not ask them to paste a key into the chat.
 - **The server decides.** It picks the model and checks every input; the browser sends only what the user typed. The browser gets the task token (`socketaccesstoken`) to follow its own run, never the key and never other task ids.
-- **Show the price before the run**, from the model's price list (section 2), and the billed amount (`totalcost`) after it.
+- **Show the price before the run**, from the model's price list (section 2), and what the run cost (`chargedcost`) after it.
 - **A run is a paid job.** After a timeout or a dropped connection, read the task before you start anything again: a second Run is a second charge.
 - **Public apps need a ceiling.** Use a key from a separate Wiro team with a team spend limit, refuse runs above a price, and add a password if strangers should not use the app. Wiro-Next-Starter does this with `MAX_RUN_PRICE` and `BASIC_AUTH_PASSWORD`.
 
@@ -39,8 +39,10 @@ export type WiroTask = {
   pexit?: string;
   /** The text of an LLM. Models that make files write progress logs here. */
   debugoutput?: string;
-  /** The billed amount in USD, as text. */
+  /** The list price of the run in USD, as text. */
   totalcost?: string;
+  /** What the wallet paid, after a discount. Null until Wiro books it, a moment after the task ends. */
+  chargedcost?: string | null;
   outputs?: { name?: string; contenttype?: string; url?: string }[];
 };
 
@@ -118,7 +120,7 @@ export async function uploadFile(file: File): Promise<string> {
 // lib/models.ts
 import 'server-only';
 
-/** One row of a model's price list. `inputs` is empty when one price fits every setting. */
+/** One row of a model's price list, after its discount. `inputs` is empty when one price fits every setting. */
 export type PriceRow = {
   price: number;
   priceMethod: string;
@@ -130,7 +132,13 @@ export type PriceRow = {
 
 export type ModelSummary = { id: string; title: string; prices: PriceRow[] };
 
-type ToolItem = { cleanslugowner?: string; cleanslugproject?: string; title?: string; dynamicprice?: unknown };
+type ToolItem = {
+  cleanslugowner?: string;
+  cleanslugproject?: string;
+  title?: string;
+  dynamicprice?: unknown;
+  discount?: number | string | null;
+};
 
 // What one `price` buys. per-realtime-turn and reported-price rows are charged by usage instead: their
 // `price` is a placeholder and their `note` gives the rates. Any other method bills per second of run time.
@@ -156,10 +164,16 @@ async function catalog<T>(path: string, body: Record<string, unknown>): Promise<
   return (await response.json()) as T;
 }
 
-/** `dynamicprice` is an array in Tool/Detail and JSON text in Tool/List. */
-function parsePrices(value: unknown): PriceRow[] {
-  const rows: unknown = typeof value === 'string' ? JSON.parse(value || '[]') : value;
-  return Array.isArray(rows) ? (rows as PriceRow[]) : [];
+/** `dynamicprice` is an array in Tool/Detail and JSON text in Tool/List. `discount` is the percent that comes off it. */
+function parsePrices({ dynamicprice, discount }: ToolItem = {}): PriceRow[] {
+  const rows: unknown = typeof dynamicprice === 'string' ? JSON.parse(dynamicprice || '[]') : dynamicprice;
+  if (!Array.isArray(rows)) return [];
+  const pay = (amount: number) => Number((amount * (1 - Number(discount ?? 0) / 100)).toFixed(12));
+  return (rows as PriceRow[]).map((row) => ({
+    ...row,
+    price: pay(row.price),
+    ...(row.priceInput ? { priceInput: pay(row.priceInput) } : {}),
+  }));
 }
 
 /** Searches the catalog, optionally within categories such as "text-to-image" or "text-to-speech". */
@@ -175,7 +189,7 @@ export async function findModels(search: string, categories: string[] = []): Pro
   return tool.map((item) => ({
     id: `${item.cleanslugowner}/${item.cleanslugproject}`,
     title: item.title ?? '',
-    prices: parsePrices(item.dynamicprice),
+    prices: parsePrices(item),
   }));
 }
 
@@ -183,7 +197,7 @@ export async function findModels(search: string, categories: string[] = []): Pro
 export async function getPrices(model: string): Promise<PriceRow[]> {
   const [slugowner, slugproject] = model.split('/');
   const { tool } = await catalog<{ tool?: ToolItem[] }>('/Tool/Detail', { slugowner, slugproject });
-  return parsePrices(tool?.[0]?.dynamicprice);
+  return parsePrices(tool?.[0]);
 }
 
 /** The row for the settings you will send: one whose inputs all match, or else the row without inputs. */
@@ -208,7 +222,8 @@ export function priceLabel(row: PriceRow): string {
 - `Tool/List` takes `search`, `categories` (such as `text-to-image`, `image-to-video`, `text-to-speech` or `speech-to-text`), `start` and `limit`. Run a model by `cleanslugowner/cleanslugproject`. People browse the same catalog at https://wiro.ai/models.
 - `Tool/Detail` lists the inputs in `tool[0].parameters[].items[]`: `id` (the field to send), `type`, `required`, `options` and the default `value`. Send every required input. Wiro fills in the optional inputs you leave out, except file and prompt fields.
 - `priceMethod` says what one `price` buys: `per-run` per run, `per-output-file` per output file, `per-run-second` per second of run time, `per-total-token` per input and output token, `per-output-megapixel` the first started 1024x1024 tile of the first output (`priceExtra` each further tile, `priceInput` per tile of each input image, at most 4), `per-input-character` per prompt character, `per-input-audio-second` and `per-input-video-second` per second of every audio or video input (each at most the option's `maxSeconds` when it sets one), `per-output-video-second` per second of output video. `per-realtime-turn` and `reported-price` are charged by usage: `price` is a placeholder and `note` gives the rates. A model without `dynamicprice`, or an option with any other method, bills per second of run time.
-- A `per-output-file` row can set `priceInput`, what each input image adds to every output file. The run then costs output files x (`price` + input images x `priceInput`): 3 images made from 2 input images at `price` 0.02 and `priceInput` 0.01 cost $0.12. Input images are the entries of `inputImage`, `inputImageUrl`, `inputImageMultiple` and `inputImageUrlMultiple`; a mask (`inputImageMask`) and a markup (`inputImageMarkup`) are not counted. The number of output files is the model's `samples` or `n` setting, 1 without one. `maxImages` is only the most the model may make.
+- A `per-output-file` row can set `priceInput`, what each input image adds to every output file. The run then costs output files x (`price` + input images x `priceInput`): 3 images made from 2 input images at `price` 0.02 and `priceInput` 0.01 cost $0.12. Input images are the entries of `inputImage`, `inputImageUrl`, `inputImageMultiple` and `inputImageUrlMultiple`; a mask (`inputImageMask`) and a markup (`inputImageMarkup`) are not counted. The number of output files is the model's `samples` or `n` setting. Without one it is the number of sizes in `targetSizes`, then, on a model without a `prompt` such as a converter, the number of input files, else 1. `maxImages` is only the most the model may make.
+- `discount` is the percent that comes off a model's prices, for everyone or for the key that asks. At 100 a run is free. The rates in a `note` are before it.
 - Rows with a `QUANTITY` input price each output. `lib/catalog/pricing.ts` in Wiro-Next-Starter covers every method, prompt length, input images and the length of input audio and video included.
 - The catalog changes slowly, so cache it for a few minutes.
 
@@ -266,7 +281,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ tok
         files,
         // An LLM answers in debugoutput. For models that make files it only holds logs.
         text: files.length === 0 && task.debugoutput ? task.debugoutput : null,
-        cost: isFinal(task) ? Number(task.totalcost ?? 0) : null,
+        // What the run was charged. Wiro books it a moment after the task ends, so it can still be null then.
+        cost: isFinal(task) && task.chargedcost ? Number(task.chargedcost) : null,
       },
       { headers: { 'Cache-Control': 'no-store' } },
     );
@@ -293,21 +309,24 @@ export type TaskState = {
   error?: string;
 };
 
-/** Polls /api/tasks/[token] every 3 seconds until the task ends. */
+/** Polls /api/tasks/[token] every 3 seconds until the task ends, then up to 5 times more for its cost. */
 export function useTask(token: string | null): TaskState | null {
   const [state, setState] = useState<TaskState | null>(null);
 
   useEffect(() => {
     if (!token) return;
     let stopped = false;
+    let costReads = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
         const response = await fetch(`/api/tasks/${token}`, { cache: 'no-store' });
         const next = (await response.json()) as TaskState;
-        if (stopped) return;
+        if (stopped || (next.error && costReads > 0)) return; // the finished result stays
         setState(next);
-        if (!next.done && !next.error) timer = setTimeout(poll, 3000);
+        if (next.error) return;
+        if (!next.done) timer = setTimeout(poll, 3000);
+        else if (next.cost === null && costReads++ < 5) timer = setTimeout(poll, 1000);
       } catch {
         if (!stopped) timer = setTimeout(poll, 5000);
       }
@@ -325,7 +344,7 @@ export function useTask(token: string | null): TaskState | null {
 
 - Only `task_postprocess_end` and `task_cancel` end a task. `task_error` is not final, and `task_end` comes before the outputs are saved.
 - A failed run also ends with `task_postprocess_end`, so check `pexit`: `"0"` is success. Failed runs are not billed.
-- Files are in `outputs[].url`, with `name` and `contenttype`. The text of an LLM is in `debugoutput`. The charge is `totalcost`, in USD.
+- Files are in `outputs[].url`, with `name` and `contenttype`. The text of an LLM is in `debugoutput`. The list price is `totalcost` and the charge, after a discount, `chargedcost`, both in USD. `chargedcost` is null until the charge is booked, a moment after the task ends, so `useTask` reads on for it.
 - Poll every 3 seconds or so, less often for video.
 
 ## 4. Files, video and a webhook
@@ -383,7 +402,7 @@ export async function POST(request: Request) {
     after(async () => {
       const task = await getTask({ taskid });
       if (task && succeeded(task)) {
-        // Find the run you saved for this task id, then store task.outputs and task.totalcost.
+        // Find the run you saved for this task id, then store task.outputs and task.chargedcost.
       }
     });
   }

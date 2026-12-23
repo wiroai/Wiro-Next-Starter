@@ -212,6 +212,12 @@ export function promptParam(params: ModelParam[]): ModelParam | undefined {
   );
 }
 
+/** The file inputs a run makes one output file for each file of: those of a model without a prompt. */
+export function filesPerOutput(params: ModelParam[]): string[] | undefined {
+  if (params.some((param) => param.id === 'prompt')) return undefined;
+  return params.filter((param) => param.file).map((param) => param.id);
+}
+
 /** File inputs, required ones first. */
 export function fileParams(params: ModelParam[]): ModelParam[] {
   return params.filter((param) => param.file && !param.hidden).sort((a, b) => Number(b.required) - Number(a.required));

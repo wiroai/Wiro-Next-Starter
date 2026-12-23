@@ -1,7 +1,7 @@
 // lib/models.ts
 import 'server-only';
 
-/** One row of a model's price list. `inputs` is empty when one price fits every setting. */
+/** One row of a model's price list, after its discount. `inputs` is empty when one price fits every setting. */
 export type PriceRow = {
   price: number;
   priceMethod: string;
@@ -13,7 +13,13 @@ export type PriceRow = {
 
 export type ModelSummary = { id: string; title: string; prices: PriceRow[] };
 
-type ToolItem = { cleanslugowner?: string; cleanslugproject?: string; title?: string; dynamicprice?: unknown };
+type ToolItem = {
+  cleanslugowner?: string;
+  cleanslugproject?: string;
+  title?: string;
+  dynamicprice?: unknown;
+  discount?: number | string | null;
+};
 
 // What one `price` buys. per-realtime-turn and reported-price rows are charged by usage instead: their
 // `price` is a placeholder and their `note` gives the rates. Any other method bills per second of run time.
@@ -39,10 +45,16 @@ async function catalog<T>(path: string, body: Record<string, unknown>): Promise<
   return (await response.json()) as T;
 }
 
-/** `dynamicprice` is an array in Tool/Detail and JSON text in Tool/List. */
-function parsePrices(value: unknown): PriceRow[] {
-  const rows: unknown = typeof value === 'string' ? JSON.parse(value || '[]') : value;
-  return Array.isArray(rows) ? (rows as PriceRow[]) : [];
+/** `dynamicprice` is an array in Tool/Detail and JSON text in Tool/List. `discount` is the percent that comes off it. */
+function parsePrices({ dynamicprice, discount }: ToolItem = {}): PriceRow[] {
+  const rows: unknown = typeof dynamicprice === 'string' ? JSON.parse(dynamicprice || '[]') : dynamicprice;
+  if (!Array.isArray(rows)) return [];
+  const pay = (amount: number) => Number((amount * (1 - Number(discount ?? 0) / 100)).toFixed(12));
+  return (rows as PriceRow[]).map((row) => ({
+    ...row,
+    price: pay(row.price),
+    ...(row.priceInput ? { priceInput: pay(row.priceInput) } : {}),
+  }));
 }
 
 /** Searches the catalog, optionally within categories such as "text-to-image" or "text-to-speech". */
@@ -58,7 +70,7 @@ export async function findModels(search: string, categories: string[] = []): Pro
   return tool.map((item) => ({
     id: `${item.cleanslugowner}/${item.cleanslugproject}`,
     title: item.title ?? '',
-    prices: parsePrices(item.dynamicprice),
+    prices: parsePrices(item),
   }));
 }
 
@@ -66,7 +78,7 @@ export async function findModels(search: string, categories: string[] = []): Pro
 export async function getPrices(model: string): Promise<PriceRow[]> {
   const [slugowner, slugproject] = model.split('/');
   const { tool } = await catalog<{ tool?: ToolItem[] }>('/Tool/Detail', { slugowner, slugproject });
-  return parsePrices(tool?.[0]?.dynamicprice);
+  return parsePrices(tool?.[0]);
 }
 
 /** The row for the settings you will send: one whose inputs all match, or else the row without inputs. */

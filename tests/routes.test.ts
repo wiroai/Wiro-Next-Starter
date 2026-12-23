@@ -321,6 +321,37 @@ describe('GET /api/tasks/[token]', () => {
     expect(bodyOf(calls[0])).toEqual({ tasktoken: 'tok_abc123' });
   });
 
+  it('waits for the charge of a model with a discount, and for no other', async () => {
+    const task = {
+      status: 'task_postprocess_end',
+      pexit: '0',
+      totalcost: '0.05',
+      modelslugowner: 'bytedance',
+      outputs: [{ name: '0.mp4', contenttype: 'video/mp4', url: 'https://cdn1.wiro.ai/x/0.mp4' }],
+    };
+    /** The cost the browser gets, and how often the task was read. */
+    const read = async (modelslugproject: string, discount: number | null, ...charges: (string | null)[]) => {
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      const calls = routeFetch((call) =>
+        call.url.endsWith('/Tool/Detail')
+          ? jsonResponse({ result: true, tool: [{ ...seedance, cleanslugproject: modelslugproject, discount }] })
+          : jsonResponse({
+              result: true,
+              tasklist: [{ ...task, modelslugproject, chargedcost: charges.shift() ?? null }],
+            }),
+      );
+      const response = taskGet(new Request('http://localhost/api/tasks/tok_abc123'), context('tok_abc123'));
+      await vi.advanceTimersByTimeAsync(10_000);
+      const { cost } = (await (await response).json()) as { cost: number };
+      vi.useRealTimers();
+      return [cost, calls.filter((call) => call.url.endsWith('/Task/Detail')).length];
+    };
+    expect(await read('offer', 60, null, null, '0.02')).toEqual([0.02, 3]);
+    expect(await read('offer', 60)).toEqual([0.05, 6]); // the list price when the charge does not come in time
+    expect(await read('free', 100, '0')).toEqual([0, 1]);
+    expect(await read('plain', null, null, '0.05')).toEqual([0.05, 1]);
+  });
+
   it('shows a small text output, such as a transcript, as the answer', async () => {
     routeFetch((call) =>
       call.url.endsWith('/Task/Detail')

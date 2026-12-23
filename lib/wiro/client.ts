@@ -124,8 +124,8 @@ export async function runModel(modelId: string, params: Record<string, unknown>)
 }
 
 /** Reads a task by its token (https://wiro.ai/docs/tasks). */
-export async function getTask(token: string): Promise<WiroTask> {
-  const data = await wiroPost<{ tasklist?: WiroTask[] }>('/Task/Detail', { tasktoken: token });
+export async function getTask(token: string, options: { timeoutMs?: number } = {}): Promise<WiroTask> {
+  const data = await wiroPost<{ tasklist?: WiroTask[] }>('/Task/Detail', { tasktoken: token }, options);
   const task = data.tasklist?.[0];
   if (!task) throw new WiroApiError('There is no task with this token.', 404);
   return task;

@@ -7,8 +7,8 @@ import type { PriceInfo, PriceRow } from './types';
  * - The row: Wiro bills with the first row whose values all match the run's
  *   settings. When a row counts files (QUANTITY:n), it bills with the valid row
  *   that has the highest total count at or below what the run sends.
- * - The charge: per-run is per run, per-output-file per output file (each input
- *   image adds the row's priceInput to it), per-input-character per prompt
+ * - The charge: per-run is per run, per-output-file per output file a run makes
+ *   (each input image adds the row's priceInput to it), per-input-character per prompt
  *   character, per-input-audio-second and per-input-video-second per second of
  *   input audio or video (each input at most the row's maxSeconds),
  *   per-output-video-second per second of output video, per-output-megapixel
@@ -99,8 +99,36 @@ const UNITS: Record<string, string> = {
 export const isLivePricing = (info: PriceInfo): boolean =>
   info.rows.some((row) => row.priceMethod === 'per-realtime-turn');
 
-/** Short price text for model lists, and a number to sort by. */
+/** A model's prices with its discount taken off, to 12 decimals, as Wiro bills them. */
+function afterDiscount(info: PriceInfo): PriceInfo {
+  const { discount } = info;
+  if (!discount) return info;
+  const left = (amount: number): number => Number((amount * (1 - discount / 100)).toFixed(12));
+  const some = (amount?: number): number | undefined => (amount === undefined ? undefined : left(amount));
+  return {
+    ...info,
+    rows: info.rows.map((row) => ({
+      ...row,
+      price: left(row.price),
+      priceExtra: some(row.priceExtra),
+      priceInput: some(row.priceInput),
+    })),
+    estimate: some(info.estimate),
+    rate: some(info.rate),
+  };
+}
+
+/** "$0.06 (60% off)": a price after the discount, and the discount. */
+const withOffer = (label: string, discount?: number): string => (discount ? `${label} (${discount}% off)` : label);
+
+/** Short price text for model lists after the model's discount, and a number to sort by. */
 export function summaryPrice(info: PriceInfo): { label: string; sort: number } {
+  if (info.discount === 100) return { label: withOffer('Free', 100), sort: 0 };
+  const { label, sort } = listPrice(afterDiscount(info));
+  return { label: withOffer(label, info.discount), sort };
+}
+
+function listPrice(info: PriceInfo): { label: string; sort: number } {
   const rows = info.rows;
   if (isLivePricing(info)) return { label: 'live, per turn', sort: Number.POSITIVE_INFINITY };
 
@@ -209,13 +237,42 @@ function firstNumber(params: Record<string, unknown>, keys: string[]): number | 
 /** The fields a run's input images go in. A mask (inputImageMask) and a markup (inputImageMarkup) are not counted. */
 const INPUT_IMAGE_FIELDS = ['inputImage', 'inputImageUrl', 'inputImageMultiple', 'inputImageUrlMultiple'];
 
-/** How many images a field sends: each entry of a list, each address in a text of addresses with commas, or one. */
-function imagesIn(value: unknown): number {
+/** How many files a field sends: each entry of a list, each address in a text of addresses with commas, or one. */
+function filesIn(value: unknown): number {
   if (Array.isArray(value)) return value.filter((item) => String(item ?? '').trim() !== '').length;
   const parts = String(value ?? '')
     .split(',')
     .filter((part) => part.trim() !== '');
   return parts.every((part) => /^\s*https?:\/\//i.test(part)) ? parts.length : 1;
+}
+
+/**
+ * What two models leave out of a run: Kandinsky ImageSR 2.0 takes this many images at each maximum size, and Wan 2.7
+ * Image makes at most 4 images while enableSequential is off.
+ */
+const IMAGES_TAKEN: Record<string, number> = { '2K': 100, '4K': 40, '8K': 8 };
+const SEPARATE_IMAGES = 4;
+
+/**
+ * How many output files a run makes: its count setting, else one for each size in targetSizes, else one for each file
+ * in `fileInputs`, else one.
+ */
+function outputCount(info: PriceInfo, params: Record<string, unknown>, context: QuoteContext): number {
+  const asked = firstNumber(params, COUNT_KEYS);
+  if (asked !== undefined) {
+    const separate = params.enableSequential !== undefined && String(params.enableSequential) !== 'true';
+    return Math.max(1, Math.min(Math.floor(asked), separate ? SEPARATE_IMAGES : asked));
+  }
+  const sizes = Array.isArray(params.targetSizes) ? params.targetSizes : String(params.targetSizes ?? '').split(/[;,]/);
+  const listed = sizes.filter((size) => String(size).trim() !== '').length;
+  if (listed > 0) return listed;
+  const files = countFiles(info.fileInputs ?? [], params, context);
+  return Math.max(1, Math.min(files, IMAGES_TAKEN[String(params.maxSize)] ?? files));
+}
+
+/** The files in these inputs, with those still being uploaded. */
+function countFiles(inputs: string[], params: Record<string, unknown>, context: QuoteContext): number {
+  return inputs.reduce((total, id) => total + filesIn(params[id]) + (context.uploading?.[id] ?? 0), 0);
 }
 
 /** What a run's input images add to its price per output file. */
@@ -241,7 +298,7 @@ function runTimeQuote(info: PriceInfo): Quote {
   return { approximate: true, label: 'by run time', note: 'Billed by run time.' };
 }
 
-function rowQuote(row: PriceRow, params: Record<string, unknown>, context: QuoteContext): Quote {
+function rowQuote(row: PriceRow, info: PriceInfo, params: Record<string, unknown>, context: QuoteContext): Quote {
   const price = row.price;
   const note = row.note;
   switch (row.priceMethod) {
@@ -252,11 +309,8 @@ function rowQuote(row: PriceRow, params: Record<string, unknown>, context: Quote
     case 'per-output-file': {
       const rate = row.priceInput ?? 0;
       if (price === 0 && rate === 0) return { amount: 0, approximate: false, label: 'Free', note };
-      const count = Math.max(1, Math.floor(firstNumber(params, COUNT_KEYS) ?? 1));
-      const images = INPUT_IMAGE_FIELDS.reduce(
-        (total, field) => total + imagesIn(params[field]) + (context.uploading?.[field] ?? 0),
-        0,
-      );
+      const count = outputCount(info, params, context);
+      const images = countFiles(INPUT_IMAGE_FIELDS, params, context);
       const each = price + rate * images;
       const amount = Number((each * count).toFixed(12)); // to 12 decimals, as Wiro bills it
       const said =
@@ -339,9 +393,11 @@ function inputLengthQuote(row: PriceRow, context: QuoteContext): Quote {
   return { amount, approximate: true, label: `about ${formatUsd(amount)}`, note: `${said}${cut}` };
 }
 
-/** The price of a run with these parameters (catalog values filled in, see `withDefaults`). */
+/** The price of a run with these parameters (catalog values filled in, see `withDefaults`), after the discount. */
 export function quote(info: PriceInfo, params: Record<string, unknown>, context: QuoteContext = {}): Quote {
-  if (info.rows.length === 0) return runTimeQuote(info);
-  const row = matchingRow(info.rows, params);
-  return row ? rowQuote(row, params, context) : runTimeQuote(info);
+  if (info.discount === 100) return { amount: 0, approximate: false, label: withOffer('Free', 100) };
+  const prices = afterDiscount(info);
+  const row = matchingRow(prices.rows, params);
+  const price = row ? rowQuote(row, prices, params, context) : runTimeQuote(prices);
+  return { ...price, label: withOffer(price.label, info.discount) };
 }

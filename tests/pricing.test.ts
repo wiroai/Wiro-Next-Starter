@@ -54,6 +54,44 @@ describe('summaryPrice', () => {
   });
 });
 
+describe('a discount', () => {
+  const h3 = { rows: seedance, discount: 60 };
+
+  it('comes off every price and is named beside it', () => {
+    expect(summaryPrice(h3)).toEqual({ label: 'from $0.02 (60% off)', sort: 0.02 });
+    expect(quote(h3, { duration: '5', resolution: '720p' })).toMatchObject({
+      amount: 0.044,
+      label: '$0.044 (60% off)',
+    });
+    const fee = { rows: [{ price: 0.006, priceInput: 0.01, priceMethod: 'per-output-file' }], discount: 50 };
+    expect(quote(fee, { inputImage: ['a', 'b'], samples: '3' })).toEqual({
+      amount: 0.039,
+      approximate: false,
+      label: '$0.039 (50% off)',
+      note: '$0.013 per output file, 3 output files. This includes $0.03 for 2 input images. Each adds $0.005 to every output file.',
+    });
+    expect(quote({ rows: [], estimate: 0.0024, discount: 50 }, {}).label).toBe('about $0.0012 (50% off)');
+    expect(quote({ rows: [], rate: 0.0006, discount: 50 }, {}).label).toBe('$0.0003 / second (50% off)');
+    const reported = { rows: [{ price: 0, priceMethod: 'reported-price' }], discount: 50 };
+    expect(summaryPrice(reported).label).toBe('set when the run ends (50% off)');
+  });
+
+  it('of 100% makes a run free, however the model is priced', () => {
+    for (const info of [
+      { rows: seedance },
+      { rows: [{ price: 0, priceMethod: 'reported-price' }] },
+      { rows: [], rate: 1 },
+    ]) {
+      expect(quote({ ...info, discount: 100 }, {})).toEqual({
+        amount: 0,
+        approximate: false,
+        label: 'Free (100% off)',
+      });
+      expect(summaryPrice({ ...info, discount: 100 })).toEqual({ label: 'Free (100% off)', sort: 0 });
+    }
+  });
+});
+
 describe('matchingRow', () => {
   it('picks the first row whose values all match, comparing loosely', () => {
     expect(matchingRow(seedance, { duration: 5, resolution: '720p' })?.price).toBe(0.11);
@@ -111,6 +149,27 @@ describe('quote', () => {
     // Without priceInput the images cost nothing. With maxImages it is the most the run can cost.
     expect(charge(0.03, undefined, { inputImage: ['a.png', 'b.png'], samples: '2' })).toBe(0.06);
     expect(charge(0.03, 0.01, { inputImage: ['a.png'], maxImages: '4' })).toBe(0.16);
+  });
+
+  it('counts the output files a run makes', () => {
+    const rows = [{ inputs: {}, price: 0.059, priceMethod: 'per-output-file' }];
+    const three = { inputImage: ['a', 'b', 'c'] };
+    // One for each size.
+    expect(quote({ rows }, { ...three, targetSizes: '1024x1024;1920x1080;1080x1920' }).amount).toBe(0.177);
+    expect(quote({ rows }, { targetSizes: '1200x628, 1080x1080,' }).amount).toBe(0.118);
+    expect(quote({ rows }, { targetSizes: ['1200x628'] }).amount).toBe(0.059);
+    // One for each file in the inputs of a model without a prompt, those still uploading included.
+    const converter = { rows, fileInputs: ['inputImage'] };
+    expect(quote(converter, three).amount).toBe(0.177);
+    expect(quote(converter, { inputImage: ['a'] }, { uploading: { inputImage: 1 } }).amount).toBe(0.118);
+    expect(quote(converter, {}).amount).toBe(0.059);
+    expect(quote({ rows }, three).amount).toBe(0.059);
+    // Kandinsky ImageSR 2.0 takes 8 images at 8K, and Wan 2.7 Image makes at most 4 separate images.
+    const ten = { inputImage: Array.from({ length: 10 }, (_, index) => `${index}.png`) };
+    expect(quote(converter, { ...ten, maxSize: '8K' }).amount).toBe(0.472);
+    expect(quote(converter, { ...ten, maxSize: '4K' }).amount).toBe(0.59);
+    expect(quote({ rows }, { samples: '6', enableSequential: 'false' }).amount).toBe(0.236);
+    expect(quote({ rows }, { samples: '6', enableSequential: 'true' }).amount).toBe(0.354);
   });
 
   it('says what the input images add, files still uploading included', () => {

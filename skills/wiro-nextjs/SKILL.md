@@ -119,7 +119,14 @@ export async function uploadFile(file: File): Promise<string> {
 import 'server-only';
 
 /** One row of a model's price list. `inputs` is empty when one price fits every setting. */
-export type PriceRow = { price: number; priceMethod: string; inputs?: Record<string, unknown>; note?: string };
+export type PriceRow = {
+  price: number;
+  priceMethod: string;
+  inputs?: Record<string, unknown>;
+  note?: string;
+  /** On a `per-output-file` row: what each input image adds to every output file. */
+  priceInput?: number;
+};
 
 export type ModelSummary = { id: string; title: string; prices: PriceRow[] };
 
@@ -190,14 +197,19 @@ export function priceFor(prices: PriceRow[], params: Record<string, unknown>): P
 }
 
 /** "$0.005 per run", "$0.00008 per prompt character"; a price charged by usage shows its rates. */
-export const priceLabel = (row: PriceRow) =>
-  PER[row.priceMethod] ? `$${row.price} ${PER[row.priceMethod]}` : (row.note ?? 'set when the run ends');
+export function priceLabel(row: PriceRow): string {
+  if (!PER[row.priceMethod]) return row.note ?? 'set when the run ends';
+  const label = `$${row.price} ${PER[row.priceMethod]}`;
+  if (row.priceMethod !== 'per-output-file' || !row.priceInput) return label;
+  return `${label}, plus $${row.priceInput} per input image, on every output file`;
+}
 ```
 
 - `Tool/List` takes `search`, `categories` (such as `text-to-image`, `image-to-video`, `text-to-speech` or `speech-to-text`), `start` and `limit`. Run a model by `cleanslugowner/cleanslugproject`. People browse the same catalog at https://wiro.ai/models.
 - `Tool/Detail` lists the inputs in `tool[0].parameters[].items[]`: `id` (the field to send), `type`, `required`, `options` and the default `value`. Send every required input. Wiro fills in the optional inputs you leave out, except file and prompt fields.
 - `priceMethod` says what one `price` buys: `per-run` per run, `per-output-file` per output file, `per-run-second` per second of run time, `per-total-token` per input and output token, `per-output-megapixel` the first started 1024x1024 tile of the first output (`priceExtra` each further tile, `priceInput` per tile of each input image, at most 4), `per-input-character` per prompt character, `per-input-audio-second` and `per-input-video-second` per second of every audio or video input (each at most the option's `maxSeconds` when it sets one), `per-output-video-second` per second of output video. `per-realtime-turn` and `reported-price` are charged by usage: `price` is a placeholder and `note` gives the rates. A model without `dynamicprice`, or an option with any other method, bills per second of run time.
-- Rows with a `QUANTITY` input price each output. `lib/catalog/pricing.ts` in Wiro-Next-Starter covers every method, prompt length and the length of input audio and video included.
+- A `per-output-file` row can set `priceInput`, what each input image adds to every output file. The run then costs output files x (`price` + input images x `priceInput`): 3 images made from 2 input images at `price` 0.02 and `priceInput` 0.01 cost $0.12. Input images are the entries of `inputImage`, `inputImageUrl`, `inputImageMultiple` and `inputImageUrlMultiple`; a mask (`inputImageMask`) and a markup (`inputImageMarkup`) are not counted. The number of output files is the model's `samples` or `n` setting, 1 without one. `maxImages` is only the most the model may make.
+- Rows with a `QUANTITY` input price each output. `lib/catalog/pricing.ts` in Wiro-Next-Starter covers every method, prompt length, input images and the length of input audio and video included.
 - The catalog changes slowly, so cache it for a few minutes.
 
 ## 3. Start a run and follow it

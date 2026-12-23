@@ -35,6 +35,7 @@ describe('summaryPrice', () => {
     [{ rows: [{ price: 0.005, priceMethod: 'per-run' }] }, '$0.005 / run'],
     [{ rows: seedance }, 'from $0.05'],
     [{ rows: [{ price: 0.04, priceMethod: 'per-output-file' }] }, '$0.04 / output'],
+    [{ rows: [{ price: 0.04, priceInput: 0.01, priceMethod: 'per-output-file' }] }, 'from $0.04'],
     [{ rows: [{ price: 0.00008, priceMethod: 'per-input-character' }] }, '$0.00008 / character'],
     [{ rows: [{ price: 0, priceMethod: 'reported-price' }] }, 'set when the run ends'],
     [{ rows: [{ price: 0.015, priceMethod: 'per-input-video-second', maxSeconds: 60 }] }, '$0.015 / video second'],
@@ -84,6 +85,57 @@ describe('quote', () => {
     expect(
       quote({ rows: [{ price: 0.1, priceMethod: 'per-output-video-second' }] }, { durationSeconds: '8' }),
     ).toMatchObject({ amount: 0.8, label: '$0.80' });
+  });
+
+  it('adds the price per input image to every output file', () => {
+    // Output files x (price + input images x priceInput), as Wiro bills it.
+    const charge = (price: number, priceInput: number | undefined, params: Record<string, unknown>) =>
+      quote({ rows: [{ inputs: {}, price, priceInput, priceMethod: 'per-output-file' }] }, { prompt: 'a', ...params })
+        .amount;
+    const sixteen = Array.from({ length: 16 }, (_, index) => `${index}.png`);
+    expect(charge(0.006, 0.01, { samples: '1' })).toBe(0.006);
+    expect(charge(0.006, 0.01, { inputImage: ['a.png'], samples: '1' })).toBe(0.016);
+    expect(charge(0.006, 0.01, { inputImage: ['a.png', 'b.png'], samples: 3 })).toBe(0.078);
+    expect(charge(0.05, 0.01, { inputImage: ['a.png'], n: '4' })).toBe(0.24);
+    expect(charge(0.211, 0.01, { inputImage: sixteen, samples: '10' })).toBe(3.71);
+    expect(charge(0.006, 0.01, { inputImage: ['a.png'], samples: '2.9' })).toBe(0.032);
+    // A mask and a markup are not counted, nor are blank entries. The same image twice is two.
+    const masked = { inputImage: ['a.png'], inputImageMask: ['m.png'], inputImageMarkup: ['k.png'], samples: '2' };
+    expect(charge(0.025, 0.01, masked)).toBe(0.07);
+    expect(charge(0.025, 0.01, { inputImage: ['', ' ', 'a.png'], samples: '1' })).toBe(0.035);
+    expect(charge(0.025, 0.01, { inputImage: ['a.png', 'a.png'], samples: '1' })).toBe(0.045);
+    // Outside a list, one address is one image, and several with commas are that many.
+    expect(charge(0.025, 0.01, { inputImage: 'https://x.test/1.png', samples: '2' })).toBe(0.07);
+    const urls = 'https://x.test/1.png,https://x.test/2.png';
+    expect(charge(0.025, 0.01, { inputImage: ['a.png'], inputImageUrl: urls, samples: '1' })).toBe(0.055);
+    // Without priceInput the images cost nothing. With maxImages it is the most the run can cost.
+    expect(charge(0.03, undefined, { inputImage: ['a.png', 'b.png'], samples: '2' })).toBe(0.06);
+    expect(charge(0.03, 0.01, { inputImage: ['a.png'], maxImages: '4' })).toBe(0.16);
+  });
+
+  it('says what the input images add, files still uploading included', () => {
+    const info = { rows: [{ inputs: {}, price: 0.013, priceInput: 0.01, priceMethod: 'per-output-file' }] };
+    expect(quote(info, { samples: '1' })).toEqual({
+      amount: 0.013,
+      approximate: false,
+      label: '$0.013',
+      note: 'Per output file. Each input image adds $0.01 to every output file.',
+    });
+    expect(quote(info, { inputImage: ['https://x.test/1.png'] })).toMatchObject({
+      label: '$0.023',
+      note: 'Per output file. This includes $0.01 for 1 input image, which adds $0.01 to every output file.',
+    });
+    const two = {
+      label: '$0.099',
+      note: '$0.033 per output file, 3 output files. This includes $0.06 for 2 input images. Each adds $0.01 to every output file.',
+    };
+    expect(quote(info, { inputImage: ['a', 'b'], samples: '3' })).toMatchObject(two);
+    // One is stored and one is on its way, with a mask.
+    const uploading = { inputImage: 1, inputImageMask: 1 };
+    expect(quote(info, { inputImage: ['a'], samples: '3' }, { uploading })).toMatchObject(two);
+    expect(quote({ rows: [{ ...info.rows[0], note: 'One picture.' }] }, {}).note).toBe(
+      'One picture. Each input image adds $0.01 to every output file.',
+    );
   });
 
   it('prices text by its length and audio by its seconds when known', () => {

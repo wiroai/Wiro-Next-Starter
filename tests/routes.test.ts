@@ -130,6 +130,40 @@ describe('POST /api/runs', () => {
     expect(allowed.status).toBe(200);
   });
 
+  it('counts the price of each input image against MAX_RUN_PRICE', async () => {
+    vi.stubEnv('MAX_RUN_PRICE', '0.05');
+    const model = toolItem({
+      cleanslugproject: 'edit',
+      dynamicprice: [{ inputs: {}, price: 0.02, priceInput: 0.01, priceMethod: 'per-output-file' }],
+      parameters: [
+        {
+          items: [
+            { id: 'inputImage', type: 'combinefileinput', label: 'Input Images' },
+            { id: 'samples', type: 'number', label: 'Number of Images', required: true, defaultvalue: '1' },
+          ],
+        },
+      ],
+    });
+    const calls = routeFetch((call) =>
+      jsonResponse(
+        call.url.endsWith('/Tool/Detail')
+          ? { result: true, tool: [model] }
+          : { result: true, taskid: '1', socketaccesstoken: 'tok_abc123' },
+      ),
+    );
+    const values = { inputImage: ['https://x.test/1.png'] };
+    const allowed = await runPost(jsonRequest(RUNS, { model: 'pruna/edit', values }));
+    await expect(allowed.json()).resolves.toEqual({ token: 'tok_abc123', price: '$0.03' });
+
+    calls.length = 0;
+    const refused = await runPost(jsonRequest(RUNS, { model: 'pruna/edit', values: { ...values, samples: '2' } }));
+    expect(refused.status).toBe(403);
+    await expect(refused.json()).resolves.toEqual({
+      error: "This run costs $0.06, more than this app's limit of $0.05 per run.",
+    });
+    expect(calls.some((call) => call.url.includes('/Run/'))).toBe(false);
+  });
+
   it('refuses models without a fixed price when MAX_RUN_PRICE is set', async () => {
     vi.stubEnv('MAX_RUN_PRICE', '1');
     routeFetch(() =>

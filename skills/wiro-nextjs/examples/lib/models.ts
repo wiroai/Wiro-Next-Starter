@@ -2,7 +2,14 @@
 import 'server-only';
 
 /** One row of a model's price list. `inputs` is empty when one price fits every setting. */
-export type PriceRow = { price: number; priceMethod: string; inputs?: Record<string, unknown>; note?: string };
+export type PriceRow = {
+  price: number;
+  priceMethod: string;
+  inputs?: Record<string, unknown>;
+  note?: string;
+  /** On a `per-output-file` row: what each input image adds to every output file. */
+  priceInput?: number;
+};
 
 export type ModelSummary = { id: string; title: string; prices: PriceRow[] };
 
@@ -73,5 +80,9 @@ export function priceFor(prices: PriceRow[], params: Record<string, unknown>): P
 }
 
 /** "$0.005 per run", "$0.00008 per prompt character"; a price charged by usage shows its rates. */
-export const priceLabel = (row: PriceRow) =>
-  PER[row.priceMethod] ? `$${row.price} ${PER[row.priceMethod]}` : (row.note ?? 'set when the run ends');
+export function priceLabel(row: PriceRow): string {
+  if (!PER[row.priceMethod]) return row.note ?? 'set when the run ends';
+  const label = `$${row.price} ${PER[row.priceMethod]}`;
+  if (row.priceMethod !== 'per-output-file' || !row.priceInput) return label;
+  return `${label}, plus $${row.priceInput} per input image, on every output file`;
+}

@@ -36,12 +36,14 @@ function ParamField({
   value,
   onChange,
   onMediaSeconds,
+  onUploading,
   idPrefix,
 }: {
   param: ModelParam;
   value: FormValue | undefined;
   onChange: (value: FormValue) => void;
   onMediaSeconds?: (seconds: number | undefined) => void;
+  onUploading?: (count: number) => void;
   idPrefix: string;
 }) {
   const id = `${idPrefix}-${param.id}`;
@@ -69,6 +71,7 @@ function ParamField({
         value={asList(value)}
         onChange={(urls) => onChange(param.file?.multiple ? urls : (urls[0] ?? ''))}
         onMediaSeconds={onMediaSeconds}
+        onUploading={onUploading}
       />
     );
   } else if (param.type === 'checkbox') {
@@ -167,12 +170,14 @@ export function SchemaForm({
   values,
   onChange,
   onMediaSeconds,
+  onUploading,
   idPrefix,
 }: {
   params: ModelParam[];
   values: FormValues;
   onChange: (id: string, value: FormValue) => void;
   onMediaSeconds?: (seconds: number | undefined) => void;
+  onUploading?: (id: string, count: number) => void;
   idPrefix: string;
 }) {
   const files = fileParams(params);
@@ -188,6 +193,7 @@ export function SchemaForm({
       value={values[param.id]}
       onChange={(value) => onChange(param.id, value)}
       onMediaSeconds={onMediaSeconds}
+      onUploading={(count) => onUploading?.(param.id, count)}
       idPrefix={idPrefix}
     />
   );

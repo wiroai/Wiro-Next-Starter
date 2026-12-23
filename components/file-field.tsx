@@ -72,11 +72,14 @@ export function FileField({
   value,
   onChange,
   onMediaSeconds,
+  onUploading,
 }: {
   param: ModelParam;
   value: string[];
   onChange: (urls: string[]) => void;
   onMediaSeconds?: (seconds: number | undefined) => void;
+  /** The number of files being uploaded, 0 once they are stored or have failed. */
+  onUploading?: (count: number) => void;
 }) {
   const kind = param.file?.kind ?? 'file';
   const multiple = param.file?.multiple ?? false;
@@ -109,11 +112,13 @@ export function FileField({
     setBusy(true);
     try {
       const picked = Array.from(files).slice(0, multiple ? 8 - value.length : 1);
+      onUploading?.(picked.length);
       add(await Promise.all(picked.map(upload)));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The upload failed.');
     } finally {
       setBusy(false);
+      onUploading?.(0);
       if (fileInput.current) fileInput.current.value = '';
     }
   }

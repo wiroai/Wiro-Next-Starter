@@ -13,12 +13,13 @@ const wait = (ms: number) => new Promise<null>((resolve) => setTimeout(resolve, 
 
 /**
  * A finished task with what the wallet paid for it, which Wiro AI books a
- * moment after the task ends. Without a discount on the model the charge is the
- * list price, so nothing waits for it.
+ * moment after the task ends. Without a discount for this account the charge is
+ * the list price, and a failed run costs nothing, so neither waits for it.
  */
 async function withCharge(task: WiroTask, token: string): Promise<WiroTask> {
   const { modelslugowner: owner, modelslugproject: project } = task;
-  if (task.status !== 'task_postprocess_end' || task.chargedcost || !owner || !project) return task;
+  if (task.status !== 'task_postprocess_end' || task.pexit !== '0' || task.chargedcost || !owner || !project)
+    return task;
   const model = await Promise.race([getModel(`${owner}/${project}`).catch(() => null), wait(READ_MS)]);
   for (let read = 0; model?.pricing.discount && read < CHARGE_READS; read += 1) {
     await wait(1000);

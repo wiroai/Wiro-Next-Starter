@@ -27,6 +27,9 @@ export class WiroApiError extends Error {
   }
 }
 
+/** Whether this deployment has a key. */
+export const hasKey = (): boolean => Boolean(process.env.WIRO_API_KEY?.trim());
+
 /** Reads the key at request time, so builds work without it. */
 export function getCredentials(): Credentials {
   const apiKey = process.env.WIRO_API_KEY?.trim();
@@ -69,8 +72,8 @@ export function authHeaders({ apiKey, apiSecret }: Credentials, nonce = nextNonc
 type ApiError = string | { message?: string; code?: number };
 
 /**
- * One POST to the Run API. `auth: false` is for the public catalog (Tool/List,
- * Tool/Detail), which needs no key. Wiro answers HTTP 200 with `result: false`
+ * One POST to the Run API. `auth: false` leaves the key out, for the catalog
+ * (Tool/List, Tool/Detail), which is public. Wiro answers HTTP 200 with `result: false`
  * for refused requests, so the body decides.
  */
 export async function wiroPost<T>(

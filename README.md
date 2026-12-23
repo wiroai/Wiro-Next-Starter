@@ -29,7 +29,7 @@ This starter shows how to build on [Wiro AI](https://wiro.ai) with the Next.js A
 - **Chat.** Every chat model on the Wiro LLM gateway, with search and prices per million tokens, streamed with `useChat`, with Markdown answers and the cost of each reply.
 - **History.** Your runs in this browser with their outputs and costs. Runs that are still going update on their own.
 - **One result into the next tool.** An image goes on to Edit, Upscale, Remove background or Animate in one click, and a speech file to Transcribe.
-- **The price before each run,** worked out from the model's price list the way Wiro AI bills it, with a discount that is open to everyone taken off, and what the run cost after.
+- **The price before each run,** worked out from the model's price list the way Wiro AI bills it, with your account's discount on the model taken off, and what the run cost after.
 - **Ready to deploy.** Calls only from route handlers, every request checked against the model's inputs, an optional password for the whole app and an optional price limit per run.
 - **An agent skill** for coding agents, with tested samples for keys, prices, tasks, webhooks and chat. See [Agent skill](#agent-skill).
 - Next.js 16 with the App Router and Cache Components, React 19, TypeScript, Tailwind CSS 4, AI SDK 7, light and dark themes, ESLint, Prettier and Vitest.
@@ -60,7 +60,7 @@ Anyone who can open a deployment can run models with its key. For a demo that st
 
 1. In your Wiro AI dashboard, create a team for the demo, move a small amount to its wallet and set a team spend limit. You can also limit the models the team can run. See [Team billing](https://wiro.ai/docs/organizations-billing), [Spend Limits](https://wiro.ai/docs/spend-limits) and [Model Access](https://wiro.ai/docs/model-access). When a limit or a rule stops a run or a chat, the app shows Wiro's message, which names it.
 2. Create a project in that team and use its API key as `WIRO_API_KEY`.
-3. Set `MAX_RUN_PRICE`, for example to `0.10`, so no single run costs more.
+3. Set `MAX_RUN_PRICE`, for example to `0.10`, so the app starts no run priced above it.
 4. Leave `BASIC_AUTH_PASSWORD` empty so visitors can open the app.
 
 For a deployment only you use, set `BASIC_AUTH_PASSWORD` instead.
@@ -82,13 +82,13 @@ npm run dev
 
 ## Environment variables
 
-| Variable              | Required               | What it does                                                                                                                             |
-| --------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `WIRO_API_KEY`        | Yes                    | API key of your Wiro AI project                                                                                                          |
-| `WIRO_API_SECRET`     | For signature projects | API secret of the same project. Run API requests are signed with it, and the LLM gateway gets `API_KEY:API_SECRET`                       |
-| `BASIC_AUTH_PASSWORD` | No                     | When set, the browser asks for this password before it opens any page. Any user name works                                               |
-| `MAX_RUN_PRICE`       | No                     | The most one run may cost, in USD, such as `0.10`. Runs that cost more, or have no price set before the run, are refused                 |
-| `MAX_UPLOAD_MB`       | No                     | The largest file the upload route takes, 25 by default. Vercel functions accept request bodies up to 4.5 MB, so use a link for big files |
+| Variable              | Required               | What it does                                                                                                                                                                                                                                  |
+| --------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WIRO_API_KEY`        | Yes                    | API key of your Wiro AI project                                                                                                                                                                                                               |
+| `WIRO_API_SECRET`     | For signature projects | API secret of the same project. Run API requests are signed with it, and the LLM gateway gets `API_KEY:API_SECRET`                                                                                                                            |
+| `BASIC_AUTH_PASSWORD` | No                     | When set, the browser asks for this password before it opens any page. Any user name works                                                                                                                                                    |
+| `MAX_RUN_PRICE`       | No                     | The most one run may cost, in USD, such as `0.10`. Runs that cost more, or have no price set before the run, are refused. A price by image size counts the most the run can cost, and a model billed by run time the average of its past runs |
+| `MAX_UPLOAD_MB`       | No                     | The largest file the upload route takes, 25 by default. Vercel functions accept request bodies up to 4.5 MB, so use a link for big files                                                                                                      |
 
 The app reads these on the server when a request comes in, so a build works without them. None of them starts with `NEXT_PUBLIC_`, so Next.js never sends them to the browser.
 
@@ -96,7 +96,7 @@ The app reads these on the server when a request comes in, so a build works with
 
 ```text
 Browser                           This app (route handlers)                Wiro AI
-GET  /api/models?categories=  ->  catalog, cached for 10 minutes      ->   POST /Tool/List
+GET  /api/models?categories=  ->  catalog, kept 10 minutes per key    ->   POST /Tool/List
 GET  /api/models/{owner}/{id} ->  inputs and price list               ->   POST /Tool/Detail
 POST /api/uploads             ->  store the file                      ->   POST /File/Upload
 POST /api/runs                ->  check the form, price, limit        ->   POST /Run/{owner}/{model}

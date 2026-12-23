@@ -52,7 +52,8 @@ describe('toTaskView', () => {
         status: 'task_postprocess_end',
         pexit: '1',
         debugerror: '  Prompt was\nrejected  ',
-        totalcost: '0',
+        totalcost: '0.05', // the list price, which a failed run has too but does not cost
+        chargedcost: null,
       }),
     ).toMatchObject({ stage: 'failed', done: true, error: 'Prompt was rejected', cost: 0 });
   });

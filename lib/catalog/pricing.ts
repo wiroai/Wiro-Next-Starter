@@ -19,6 +19,8 @@ import type { PriceInfo, PriceRow } from './types';
 export type Quote = {
   /** The charge for these settings, when it can be worked out before the run. */
   amount?: number;
+  /** The most the run can cost, when the amount is only a starting price. A price limit goes by this. */
+  most?: number;
   /** True when the amount is an estimate or a starting price. */
   approximate: boolean;
   /** "$0.05", "about $0.002", "from $0.04", "$0.0006 / second", "Free". */
@@ -275,6 +277,20 @@ function countFiles(inputs: string[], params: Record<string, unknown>, context: 
   return inputs.reduce((total, id) => total + filesIn(params[id]) + (context.uploading?.[id] ?? 0), 0);
 }
 
+/** The blocks of 1024 x 1024 pixels counted for an image whose size is not known, and the most an input image counts. */
+const MOST_BLOCKS = 4;
+
+/** The most a run priced per output megapixel can cost. The sizes of its input images are not known here. */
+function mostByPixels(row: PriceRow, params: Record<string, unknown>, context: QuoteContext): number {
+  const pixels = Number(params.width) * Number(params.height);
+  const blocks = pixels > 0 ? Math.ceil(pixels / 1024 ** 2) : MOST_BLOCKS;
+  // Input images are charged on a row that asks for some, in the last input it counts the files of.
+  const [input, files] = Object.entries(row.inputs ?? {}).findLast(([, value]) => quantityOf(value) !== null) ?? [];
+  const images = input && quantityOf(files) ? countFiles([input], params, context) : 0;
+  const amount = row.price + (blocks - 1) * (row.priceExtra ?? 0) + images * MOST_BLOCKS * (row.priceInput ?? 0);
+  return Number(amount.toFixed(12));
+}
+
 /** What a run's input images add to its price per output file. */
 function inputImageNote(rate: number, images: number, files: number): string {
   const adds = `${formatUsd(rate)} to every output file.`;
@@ -350,6 +366,7 @@ function rowQuote(row: PriceRow, info: PriceInfo, params: Record<string, unknown
     case 'per-output-megapixel':
       return {
         amount: price,
+        most: mostByPixels(row, params, context),
         approximate: true,
         label: `from ${formatUsd(price)}`,
         note: note ?? `${formatUsd(price)} for an output image up to 1024 x 1024 pixels, more for larger ones.`,

@@ -81,7 +81,9 @@ function toNumber(value: string | null | undefined): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
-const costOf = (task: WiroTask): number | null => toNumber(task.chargedcost) ?? toNumber(task.totalcost);
+/** The charge, or the list price until it is booked. A failed run has a list price too, but costs nothing. */
+const costOf = (task: WiroTask): number | null =>
+  toNumber(task.chargedcost) ?? (task.pexit === '0' ? toNumber(task.totalcost) : 0);
 
 function shortError(text: string | undefined): string | null {
   const message = text?.replace(/\s+/g, ' ').trim();

@@ -232,6 +232,22 @@ describe('quote', () => {
     );
   });
 
+  it('says the most a run priced by image size can cost', () => {
+    const row = { price: 0.03, priceExtra: 0.02, priceInput: 0.015, priceMethod: 'per-output-megapixel' };
+    const most = (params: Record<string, unknown>, inputs: PriceRow['inputs'] = { inputImage: 'QUANTITY:1' }) =>
+      quote({ rows: [{ ...row, inputs }] }, params).most;
+    const one = { inputImage: ['a'] };
+    expect(most({ ...one, width: '1024', height: '1024' })).toBe(0.09);
+    expect(most({ ...one, width: '1025', height: '1024' })).toBe(0.11);
+    expect(most({ inputImage: ['a', 'b'], width: 2048, height: 2048 })).toBe(0.21);
+    expect(most(one)).toBe(0.15); // no size set: 4 blocks
+    expect(most({ ...one, width: '0', height: '0' })).toBe(0.15);
+    // Input images count only on a row that asks for some.
+    expect(most({ ...one, width: '1024', height: '1024' }, {})).toBe(0.03);
+    expect(most({ ...one, width: '1024', height: '1024' }, { inputImage: 'QUANTITY:0' })).toBe(0.03);
+    expect(quote({ rows: [row], discount: 50 }, {}).most).toBe(0.045);
+  });
+
   it('bills an old price-method id by run time', () => {
     for (const old of [
       'cpr',

@@ -98,6 +98,22 @@ describe('getModel', () => {
     expect(bodyOf(calls[0])).toEqual({ slugowner: 'pruna', slugproject: 'p-image' });
     expect(model?.params.map((param) => param.id)).toEqual(['prompt', 'aspectRatio']);
     expect(model?.pricing.rows).toHaveLength(1);
+    expect(model?.pricing.fileInputs).toBeUndefined();
+  });
+
+  it('keeps the discount, and the file inputs of a model without a prompt', async () => {
+    const items = [
+      { id: 'inputImage', type: 'combinefileinput' },
+      { id: 'outputFormat', type: 'select' },
+    ];
+    const price = [{ inputs: {}, price: 0.01, priceMethod: 'per-output-file' }];
+    const converter = { dynamicprice: price, parameters: [{ items }], discount: '50' };
+    routeFetch((call) =>
+      jsonResponse({ result: true, tool: [toolItem({ ...converter, cleanslugproject: bodyOf(call).slugproject })] }),
+    );
+    const model = await getModel('pruna/converter');
+    expect(model?.pricing).toMatchObject({ discount: 50, fileInputs: ['inputImage'] });
+    expect(model?.price).toBe('$0.005 / output (50% off)');
   });
 
   it('returns null for models that are unknown, hidden or not a slug', async () => {

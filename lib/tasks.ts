@@ -36,7 +36,12 @@ export type WiroTask = {
   debugoutput?: string;
   debugerror?: string;
   elapsedseconds?: string;
+  /** The list price. */
   totalcost?: string;
+  /** What the wallet paid, after a discount. Wiro AI books it a moment after the task ends; until then it is null. */
+  chargedcost?: string | null;
+  modelslugowner?: string;
+  modelslugproject?: string;
   outputs?: { name?: string; contenttype?: string; url?: string; content?: unknown }[];
 };
 
@@ -52,7 +57,7 @@ export type TaskView = {
   outputs: TaskOutput[];
   /** Text answer: an LLM reply, a transcript, a caption. */
   text: string | null;
-  /** Billed amount in USD, once the task is done. */
+  /** What the task cost in USD, once it is done: the charge, or the list price until the charge is booked. */
   cost: number | null;
   seconds: number | null;
   error: string | null;
@@ -70,11 +75,13 @@ export function outputKind(contentType: string, name: string): OutputKind {
   return 'file';
 }
 
-function toNumber(value: string | undefined): number | null {
-  if (value === undefined || value === '') return null;
+function toNumber(value: string | null | undefined): number | null {
+  if (value === undefined || value === null || value === '') return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
+
+const costOf = (task: WiroTask): number | null => toNumber(task.chargedcost) ?? toNumber(task.totalcost);
 
 function shortError(text: string | undefined): string | null {
   const message = text?.replace(/\s+/g, ' ').trim();
@@ -128,13 +135,13 @@ export function toTaskView(task: WiroTask): TaskView {
   if (status === 'task_postprocess_end') {
     const text = textOf(task, outputs.length);
     if (task.pexit === '0' && (outputs.length > 0 || text)) {
-      return { ...base, text, stage: 'done', done: true, cost: toNumber(task.totalcost) };
+      return { ...base, text, stage: 'done', done: true, cost: costOf(task) };
     }
     return {
       ...base,
       stage: 'failed',
       done: true,
-      cost: toNumber(task.totalcost),
+      cost: costOf(task),
       error:
         shortError(task.debugerror) ??
         (task.pexit === '0' ? 'The model finished without an output.' : 'The model could not finish this task.'),

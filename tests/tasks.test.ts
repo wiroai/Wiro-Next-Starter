@@ -40,7 +40,7 @@ describe('toTaskView', () => {
       done: true,
       outputs: [{ url: IMAGE.url, contentType: 'image/png', name: '0.png', kind: 'image' }],
       text: null,
-      cost: 0.005,
+      cost: 0.005, // the list price until the charge is booked
       seconds: 6,
       error: null,
     });

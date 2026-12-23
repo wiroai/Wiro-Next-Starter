@@ -51,12 +51,20 @@ export type PriceRow = {
   maxSeconds?: number;
 };
 
+/** What a model costs, at list price. */
 export type PriceInfo = {
   rows: PriceRow[];
   /** Average charge of past runs, for models billed by run time. */
   estimate?: number;
   /** Charge per second of run time. */
   rate?: number;
+  /** The model's discount in percent. At 100 a run is free. */
+  discount?: number;
+  /**
+   * The file inputs of a model without a prompt, such as a converter: a run makes one output file for each file in
+   * them.
+   */
+  fileInputs?: string[];
 };
 
 /** A row of a model list. */

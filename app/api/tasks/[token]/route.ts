@@ -1,8 +1,32 @@
-import { toTaskView, type TaskView } from '@/lib/tasks';
+import { toTaskView, type TaskView, type WiroTask } from '@/lib/tasks';
+import { getModel } from '@/lib/wiro/catalog';
 import { describeError, getTask, USER_AGENT } from '@/lib/wiro/client';
 
 const TOKEN = /^[A-Za-z0-9_-]{8,200}$/;
 const TEXT_LIMIT = 200_000;
+/** Reads of a finished task, a second apart, for a charge that is not booked yet. */
+const CHARGE_READS = 5;
+/** None of the reads for the charge holds a finished result longer than this. */
+const READ_MS = 3_000;
+
+const wait = (ms: number) => new Promise<null>((resolve) => setTimeout(resolve, ms, null));
+
+/**
+ * A finished task with what the wallet paid for it, which Wiro AI books a
+ * moment after the task ends. Without a discount on the model the charge is the
+ * list price, so nothing waits for it.
+ */
+async function withCharge(task: WiroTask, token: string): Promise<WiroTask> {
+  const { modelslugowner: owner, modelslugproject: project } = task;
+  if (task.status !== 'task_postprocess_end' || task.chargedcost || !owner || !project) return task;
+  const model = await Promise.race([getModel(`${owner}/${project}`).catch(() => null), wait(READ_MS)]);
+  for (let read = 0; model?.pricing.discount && read < CHARGE_READS; read += 1) {
+    await wait(1000);
+    const current = await getTask(token, { timeoutMs: READ_MS }).catch(() => null);
+    if (current?.chargedcost) return current;
+  }
+  return task;
+}
 
 /**
  * Speech-to-text and other text models often return their answer as a small
@@ -37,7 +61,7 @@ export async function GET(_request: Request, context: RouteContext<'/api/tasks/[
   if (!TOKEN.test(token)) return Response.json({ error: 'The task token is not valid.' }, { status: 400 });
 
   try {
-    const view = await withTextFile(toTaskView(await getTask(token)));
+    const view = await withTextFile(toTaskView(await withCharge(await getTask(token), token)));
     return Response.json(view, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     const { status, message } = describeError(error);

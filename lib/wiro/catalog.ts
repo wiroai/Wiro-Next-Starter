@@ -2,7 +2,7 @@ import 'server-only';
 
 import { isHiddenModel } from '../catalog/filters';
 import { isLivePricing, parsePriceRows, summaryPrice } from '../catalog/pricing';
-import { normalizeParams } from '../catalog/schema';
+import { filesPerOutput, normalizeParams } from '../catalog/schema';
 import type { ModelDetail, ModelSummary, PriceInfo } from '../catalog/types';
 import { wiroPost } from './client';
 
@@ -27,6 +27,7 @@ type ToolItem = {
   cps?: unknown;
   quegroupcps?: unknown;
   approximatelycost?: unknown;
+  discount?: unknown;
   taskstat?: { runcount?: unknown; successcount?: unknown; elapsedseconds?: unknown } | null;
   parameters?: unknown;
 };
@@ -65,11 +66,13 @@ function idOf(item: ToolItem): string {
 }
 
 function pricingOf(item: ToolItem): PriceInfo {
+  const discount = positive(item.discount);
   return {
     rows: parsePriceRows(item.dynamicprice),
     estimate: positive(item.approximatelycost),
     // Models without a price list are billed per second of run time at the cps rate, or the queue's rate.
     rate: positive(item.cps) ?? positive(item.quegroupcps),
+    discount: discount !== undefined && discount <= 100 ? discount : undefined,
   };
 }
 
@@ -166,6 +169,7 @@ export function getModel(id: string): Promise<ModelDetail | null> {
     const pricing = pricingOf(item);
     const summary = summaryOf(item, pricing);
     if (isHiddenModel(summary) || isLivePricing(pricing)) return null;
-    return { ...summary, params: normalizeParams(item.parameters), pricing };
+    const params = normalizeParams(item.parameters);
+    return { ...summary, params, pricing: { ...pricing, fileInputs: filesPerOutput(params) } };
   });
 }

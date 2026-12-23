@@ -29,7 +29,7 @@ This starter shows how to build on [Wiro AI](https://wiro.ai) with the Next.js A
 - **Chat.** Every chat model on the Wiro LLM gateway, with search and prices per million tokens, streamed with `useChat`, with Markdown answers and the cost of each reply.
 - **History.** Your runs in this browser with their outputs and costs. Runs that are still going update on their own.
 - **One result into the next tool.** An image goes on to Edit, Upscale, Remove background or Animate in one click, and a speech file to Transcribe.
-- **The price before each run,** worked out from the model's price list the way Wiro AI bills it, and the billed amount after.
+- **The price before each run,** worked out from the model's price list the way Wiro AI bills it, with a discount that is open to everyone taken off, and what the run cost after.
 - **Ready to deploy.** Calls only from route handlers, every request checked against the model's inputs, an optional password for the whole app and an optional price limit per run.
 - **An agent skill** for coding agents, with tested samples for keys, prices, tasks, webhooks and chat. See [Agent skill](#agent-skill).
 - Next.js 16 with the App Router and Cache Components, React 19, TypeScript, Tailwind CSS 4, AI SDK 7, light and dark themes, ESLint, Prettier and Vitest.

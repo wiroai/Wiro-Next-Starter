@@ -6,6 +6,10 @@ const TOKEN = /^[A-Za-z0-9_-]{8,200}$/;
 const TEXT_LIMIT = 200_000;
 /** Reads of a finished task, a second apart, for a charge that is not booked yet. */
 const CHARGE_READS = 5;
+/** None of the reads for the charge holds a finished result longer than this. */
+const READ_MS = 3_000;
+
+const wait = (ms: number) => new Promise<null>((resolve) => setTimeout(resolve, ms, null));
 
 /**
  * A finished task with what the wallet paid for it, which Wiro AI books a
@@ -15,10 +19,10 @@ const CHARGE_READS = 5;
 async function withCharge(task: WiroTask, token: string): Promise<WiroTask> {
   const { modelslugowner: owner, modelslugproject: project } = task;
   if (task.status !== 'task_postprocess_end' || task.chargedcost || !owner || !project) return task;
-  const model = await getModel(`${owner}/${project}`).catch(() => null);
+  const model = await Promise.race([getModel(`${owner}/${project}`).catch(() => null), wait(READ_MS)]);
   for (let read = 0; model?.pricing.discount && read < CHARGE_READS; read += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    const current = await getTask(token, { timeoutMs: 3_000 }).catch(() => null);
+    await wait(1000);
+    const current = await getTask(token, { timeoutMs: READ_MS }).catch(() => null);
     if (current?.chargedcost) return current;
   }
   return task;

@@ -352,6 +352,22 @@ describe('GET /api/tasks/[token]', () => {
     expect(await read('plain', null, null, '0.05')).toEqual([0.05, 1]);
   });
 
+  it('does not hold a finished task when the catalog does not answer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const task = { status: 'task_postprocess_end', pexit: '0', totalcost: '0.05', chargedcost: null };
+    const slug = { modelslugowner: 'bytedance', modelslugproject: 'silent' };
+    const outputs = [{ name: '0.mp4', contenttype: 'video/mp4', url: 'https://cdn1.wiro.ai/x/0.mp4' }];
+    vi.stubGlobal('fetch', (url: string) =>
+      url.endsWith('/Tool/Detail')
+        ? new Promise(() => undefined)
+        : Promise.resolve(jsonResponse({ result: true, tasklist: [{ ...task, ...slug, outputs }] })),
+    );
+    const response = taskGet(new Request('http://localhost/api/tasks/tok_abc123'), context('tok_abc123'));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await (await response).json()).toMatchObject({ stage: 'done', cost: 0.05 });
+    vi.useRealTimers();
+  });
+
   it('shows a small text output, such as a transcript, as the answer', async () => {
     routeFetch((call) =>
       call.url.endsWith('/Task/Detail')

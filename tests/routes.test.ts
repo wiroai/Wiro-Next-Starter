@@ -62,6 +62,31 @@ const seedance = toolItem({
   ],
 });
 
+const flux = toolItem({
+  cleanslugowner: 'black-forest-labs',
+  cleanslugproject: 'flux-2-pro',
+  dynamicprice: [
+    { inputs: { inputImage: 'QUANTITY:0' }, price: 0.03, priceExtra: 0.015, priceMethod: 'per-output-megapixel' },
+    {
+      inputs: { inputImage: 'QUANTITY:1' },
+      price: 0.03,
+      priceExtra: 0.015,
+      priceInput: 0.015,
+      priceMethod: 'per-output-megapixel',
+    },
+  ],
+  parameters: [
+    {
+      items: [
+        { id: 'inputImage', type: 'combinefileinput', label: 'Input Images' },
+        { id: 'prompt', type: 'textarea', label: 'Prompt', required: true },
+        { id: 'width', type: 'number', label: 'Width', defaultvalue: '1024' },
+        { id: 'height', type: 'number', label: 'Height', defaultvalue: '1024' },
+      ],
+    },
+  ],
+});
+
 /** Answers Tool/Detail with the Seedance item and Run with a task. */
 function wiroApi(
   run: () => Response = () => jsonResponse({ result: true, taskid: '12345', socketaccesstoken: 'tok_abc123' }),
@@ -164,6 +189,46 @@ describe('POST /api/runs', () => {
     expect(calls.some((call) => call.url.includes('/Run/'))).toBe(false);
   });
 
+  it("takes the account's own discount off before it checks MAX_RUN_PRICE", async () => {
+    vi.stubEnv('MAX_RUN_PRICE', '0.10');
+    routeFetch((call) => {
+      if (call.url.includes('/Run/')) return jsonResponse({ result: true, socketaccesstoken: 'tok_abc123' });
+      const discount = headersOf(call).get('x-api-key') === 'test-key' ? 20 : null;
+      const dynamicprice = [{ inputs: {}, price: 0.12, priceMethod: 'per-run' }];
+      return jsonResponse({
+        result: true,
+        tool: [toolItem({ cleanslugproject: 'own-offer', discount, dynamicprice })],
+      });
+    });
+    const response = await runPost(jsonRequest(RUNS, { model: 'pruna/own-offer', values: { prompt: 'x' } }));
+    await expect(response.json()).resolves.toEqual({ token: 'tok_abc123', price: '$0.096 (20% off)' });
+  });
+
+  it('checks the most a run priced by image size can cost against MAX_RUN_PRICE', async () => {
+    const calls = routeFetch((call) =>
+      jsonResponse(
+        call.url.endsWith('/Tool/Detail')
+          ? { result: true, tool: [flux] }
+          : { result: true, taskid: '1', socketaccesstoken: 'tok_abc123' },
+      ),
+    );
+    const run = async (limit: string, values: Record<string, unknown>) => {
+      vi.stubEnv('MAX_RUN_PRICE', limit);
+      const body = { model: 'black-forest-labs/flux-2-pro', values: { prompt: 'x', ...values } };
+      return (await runPost(jsonRequest(RUNS, body))).json();
+    };
+    const image = { inputImage: ['https://x.test/2048.png'] };
+    // 1024 x 1024 with an input image of up to 4 blocks: 0.03 + 4 x 0.015.
+    expect(await run('0.05', image)).toEqual({
+      error: "This run can cost up to $0.09, more than this app's limit of $0.05 per run.",
+    });
+    expect(calls.some((call) => call.url.includes('/Run/'))).toBe(false);
+    expect(await run('0.09', image)).toEqual({ token: 'tok_abc123', price: 'from $0.03' });
+    expect(await run('0.05', {})).toEqual({ token: 'tok_abc123', price: 'from $0.03' });
+    expect(await run('0.05', { width: '2048', height: '2048' })).toHaveProperty('error');
+    expect(await run('', { ...image, width: '2048', height: '2048' })).toHaveProperty('token');
+  });
+
   it('refuses models without a fixed price when MAX_RUN_PRICE is set', async () => {
     vi.stubEnv('MAX_RUN_PRICE', '1');
     routeFetch(() =>
@@ -212,11 +277,11 @@ describe('POST /api/runs', () => {
 });
 
 describe('GET /api/models', () => {
-  it('lists categories with a CDN cache header', async () => {
+  it('lists categories, with prices that no shared cache keeps for the next key', async () => {
     routeFetch(() => jsonResponse({ result: true, total: 1, tool: [toolItem({ cleanslugproject: 'listed' })] }));
     const response = await modelsGet(new Request('http://localhost/api/models?categories=route-test-category'));
     expect(response.status).toBe(200);
-    expect(response.headers.get('Cache-Control')).toMatch(/s-maxage/);
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
     const body = await response.json();
     expect(body.models[0]).toMatchObject({ id: 'pruna/listed', price: '$0.005 / run' });
   });
@@ -239,6 +304,7 @@ describe('GET /api/models/[owner]/[project]', () => {
       params: Promise.resolve({ owner: 'pruna', project: 'route-detail' }),
     });
     expect(ok.status).toBe(200);
+    expect(ok.headers.get('Cache-Control')).toBe('no-store');
     expect((await ok.json()).model.params).toHaveLength(2);
     const missing = await modelGet(new Request('http://localhost/x'), {
       params: Promise.resolve({ owner: 'pruna', project: 'gone' }),
@@ -329,17 +395,19 @@ describe('GET /api/tasks/[token]', () => {
       modelslugowner: 'bytedance',
       outputs: [{ name: '0.mp4', contenttype: 'video/mp4', url: 'https://cdn1.wiro.ai/x/0.mp4' }],
     };
+    let ended = {};
     /** The cost the browser gets, and how often the task was read. */
-    const read = async (modelslugproject: string, discount: number | null, ...charges: (string | null)[]) => {
+    const read = async (modelslugproject: string, own: number | null, ...charges: (string | null)[]) => {
       vi.useFakeTimers({ toFake: ['setTimeout'] });
-      const calls = routeFetch((call) =>
-        call.url.endsWith('/Tool/Detail')
-          ? jsonResponse({ result: true, tool: [{ ...seedance, cleanslugproject: modelslugproject, discount }] })
-          : jsonResponse({
-              result: true,
-              tasklist: [{ ...task, modelslugproject, chargedcost: charges.shift() ?? null }],
-            }),
-      );
+      const calls = routeFetch((call) => {
+        if (call.url.endsWith('/Task/Detail')) {
+          const chargedcost = charges.shift() ?? null;
+          return jsonResponse({ result: true, tasklist: [{ ...task, ...ended, modelslugproject, chargedcost }] });
+        }
+        // The discount is the account's own: only its key sees it.
+        const discount = headersOf(call).get('x-api-key') === 'test-key' ? own : null;
+        return jsonResponse({ result: true, tool: [{ ...seedance, cleanslugproject: modelslugproject, discount }] });
+      });
       const response = taskGet(new Request('http://localhost/api/tasks/tok_abc123'), context('tok_abc123'));
       await vi.advanceTimersByTimeAsync(10_000);
       const { cost } = (await (await response).json()) as { cost: number };
@@ -350,6 +418,8 @@ describe('GET /api/tasks/[token]', () => {
     expect(await read('offer', 60)).toEqual([0.05, 6]); // the list price when the charge does not come in time
     expect(await read('free', 100, '0')).toEqual([0, 1]);
     expect(await read('plain', null, null, '0.05')).toEqual([0.05, 1]);
+    ended = { pexit: '1', outputs: [] };
+    expect(await read('failed', 60, null)).toEqual([0, 1]); // a failed run cost nothing
   });
 
   it('does not hold a finished task when the catalog does not answer', async () => {

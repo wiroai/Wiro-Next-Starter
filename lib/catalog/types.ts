@@ -58,7 +58,7 @@ export type PriceInfo = {
   estimate?: number;
   /** Charge per second of run time. */
   rate?: number;
-  /** The model's discount in percent. At 100 a run is free. */
+  /** The model's discount for the account of the key, in percent. At 100 a run is free. */
   discount?: number;
   /**
    * The file inputs of a model without a prompt, such as a converter: a run makes one output file for each file in

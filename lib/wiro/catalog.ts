@@ -1,16 +1,18 @@
 import 'server-only';
 
+import { createHash } from 'node:crypto';
 import { isHiddenModel } from '../catalog/filters';
 import { isLivePricing, parsePriceRows, summaryPrice } from '../catalog/pricing';
 import { filesPerOutput, normalizeParams } from '../catalog/schema';
 import type { ModelDetail, ModelSummary, PriceInfo } from '../catalog/types';
-import { wiroPost } from './client';
+import { hasKey, wiroPost } from './client';
 
 /**
  * The Wiro AI model catalog: Tool/List for a category's models and Tool/Detail
  * for one model's inputs and prices (https://wiro.ai/docs/models). Both are
- * public, so the catalog works before a key is set. Answers are kept for ten
- * minutes in this server process.
+ * public, so the catalog works before a key is set. With a key they carry the
+ * account's own discount, so answers are kept per key, for ten minutes in this
+ * server process.
  */
 
 type ToolItem = {
@@ -46,7 +48,12 @@ type Entry<T> = { at: number; value: Promise<T> };
 const lists = new Map<string, Entry<ModelSummary[]>>();
 const details = new Map<string, Entry<ModelDetail | null>>();
 
-function cached<T>(map: Map<string, Entry<T>>, key: string, load: () => Promise<T>): Promise<T> {
+/** A short hash that tells one key's answers from another's. */
+const account = (): string =>
+  hasKey() ? createHash('sha256').update(String(process.env.WIRO_API_KEY)).digest('hex').slice(0, 16) : 'public';
+
+function cached<T>(map: Map<string, Entry<T>>, question: string, load: () => Promise<T>): Promise<T> {
+  const key = `${account()} ${question}`;
   const hit = map.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
   if (map.size >= MAX_CACHED) map.delete(map.keys().next().value as string);
@@ -113,7 +120,7 @@ async function fetchList(body: Record<string, unknown>): Promise<ModelSummary[]>
     const page = await wiroPost<{ tool?: ToolItem[]; total?: unknown }>(
       '/Tool/List',
       { ...body, start: String(start), limit: String(PAGE_SIZE), hideworkflows: true, summary: true },
-      { auth: false },
+      { auth: hasKey() },
     );
     const items = Array.isArray(page.tool) ? page.tool : [];
     for (const item of items) {
@@ -157,7 +164,7 @@ export function getModel(id: string): Promise<ModelDetail | null> {
       data = await wiroPost<{ tool?: ToolItem[] }>(
         '/Tool/Detail',
         { slugowner: owner, slugproject: project },
-        { auth: false },
+        { auth: hasKey() },
       );
     } catch (error) {
       // Tool/Detail refuses unknown and private models with result: false.

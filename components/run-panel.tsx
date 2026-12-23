@@ -178,7 +178,8 @@ export function RunPanel({
         })
       : null;
   const limit = config?.maxRunPrice ?? null;
-  const overLimit = limit !== null && price !== null && (price.amount === undefined || price.amount > limit + 1e-9);
+  const most = price?.most ?? price?.amount;
+  const overLimit = limit !== null && price !== null && (most === undefined || most > limit + 1e-9);
   const problem = !built
     ? null
     : (built.errors[0] ??
@@ -188,7 +189,7 @@ export function RunPanel({
       (overLimit
         ? price?.amount === undefined
           ? `This model has no price set before the run, and this app runs models up to ${formatUsd(limit)}.`
-          : `This run costs ${price?.label}, more than this app's limit of ${formatUsd(limit)}.`
+          : `This run ${price?.most === undefined ? `costs ${price?.label}` : `can cost up to ${formatUsd(price.most)}`}, more than this app's limit of ${formatUsd(limit)}.`
         : null) ??
       (config?.keySet === false ? 'Add WIRO_API_KEY to the server to run models.' : null));
 

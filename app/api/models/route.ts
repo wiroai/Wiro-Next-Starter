@@ -2,8 +2,6 @@ import { CATEGORY_PATTERN } from '@/lib/catalog/tools';
 import { listModels, searchModels } from '@/lib/wiro/catalog';
 import { describeError } from '@/lib/wiro/client';
 
-const CACHE = 'public, s-maxage=600, stale-while-revalidate=3600';
-
 function list(value: string | null): string[] {
   return (value ?? '')
     .split(',')
@@ -13,7 +11,8 @@ function list(value: string | null): string[] {
 
 /**
  * Models from the Wiro AI catalog: `?categories=text-to-image,image-editing`
- * lists those categories, `?search=flux` searches every model.
+ * lists those categories, `?search=flux` searches every model. The prices hold
+ * the account's own discount, so only the server's catalog keeps them.
  */
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -33,7 +32,7 @@ export async function GET(request: Request) {
     if (search && categories.length > 0) {
       models = models.filter((model) => model.categories.some((category) => categories.includes(category)));
     }
-    return Response.json({ models }, { headers: { 'Cache-Control': CACHE } });
+    return Response.json({ models }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     const { status, message } = describeError(error);
     return Response.json({ error: message }, { status });

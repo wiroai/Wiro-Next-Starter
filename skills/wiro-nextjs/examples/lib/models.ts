@@ -1,6 +1,8 @@
 // lib/models.ts
 import 'server-only';
 
+import { wiro } from './wiro';
+
 /** One row of a model's price list, after its discount. `inputs` is empty when one price fits every setting. */
 export type PriceRow = {
   price: number;
@@ -13,12 +15,16 @@ export type PriceRow = {
 
 export type ModelSummary = { id: string; title: string; prices: PriceRow[] };
 
+/** A model's price list, and the values Wiro fills in for the settings a run leaves out. */
+export type ModelPrices = { prices: PriceRow[]; defaults: Record<string, unknown> };
+
 type ToolItem = {
   cleanslugowner?: string;
   cleanslugproject?: string;
   title?: string;
   dynamicprice?: unknown;
   discount?: number | string | null;
+  parameters?: { items?: { id: string; type?: string; value?: unknown; defaultvalue?: unknown }[] }[] | null;
 };
 
 // What one `price` buys. per-realtime-turn and reported-price rows are charged by usage instead: their
@@ -35,18 +41,9 @@ const PER: Record<string, string> = {
   'per-output-video-second': 'per second of output video',
 };
 
-/** Tool/List and Tool/Detail are public: they need no key. */
-async function catalog<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const response = await fetch(`https://api.wiro.ai/v1${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  return (await response.json()) as T;
-}
-
 /** `dynamicprice` is an array in Tool/Detail and JSON text in Tool/List. `discount` is the percent that comes off it. */
 function parsePrices({ dynamicprice, discount }: ToolItem = {}): PriceRow[] {
+  if (Number(discount) === 100) return [{ price: 0, priceMethod: 'per-run' }]; // free, however the model is priced
   const rows: unknown = typeof dynamicprice === 'string' ? JSON.parse(dynamicprice || '[]') : dynamicprice;
   if (!Array.isArray(rows)) return [];
   const pay = (amount: number) => Number((amount * (1 - Number(discount ?? 0) / 100)).toFixed(12));
@@ -57,9 +54,12 @@ function parsePrices({ dynamicprice, discount }: ToolItem = {}): PriceRow[] {
   }));
 }
 
-/** Searches the catalog, optionally within categories such as "text-to-image" or "text-to-speech". */
+/**
+ * Searches the catalog, optionally within categories such as "text-to-image" or "text-to-speech". The catalog is
+ * public, but only a request with the key gets the account's own discount.
+ */
 export async function findModels(search: string, categories: string[] = []): Promise<ModelSummary[]> {
-  const { tool = [] } = await catalog<{ tool?: ToolItem[] }>('/Tool/List', {
+  const { tool = [] } = await wiro<{ tool?: ToolItem[] }>('/Tool/List', {
     search,
     categories,
     start: '0',
@@ -74,26 +74,42 @@ export async function findModels(search: string, categories: string[] = []): Pro
   }));
 }
 
-/** One model's price list, from Tool/Detail, which also lists its inputs in `parameters[].items[]`. */
-export async function getPrices(model: string): Promise<PriceRow[]> {
+/** One model's price list and defaults, from Tool/Detail, which lists its inputs in `parameters[].items[]`. */
+export async function getPrices(model: string): Promise<ModelPrices> {
   const [slugowner, slugproject] = model.split('/');
-  const { tool } = await catalog<{ tool?: ToolItem[] }>('/Tool/Detail', { slugowner, slugproject });
-  return parsePrices(tool?.[0]);
+  const { tool } = await wiro<{ tool?: ToolItem[] }>('/Tool/Detail', { slugowner, slugproject });
+  const items = (tool?.[0]?.parameters ?? []).flatMap((group) => group.items ?? []);
+  // The value of a prompt, a file or another input is only a sample: Wiro does not fill it in.
+  const settings = items.filter(({ id, type }) => id !== 'prompt' && !id.includes('input') && !type?.includes('file'));
+  const defaults = Object.fromEntries(settings.map((item) => [item.id, item.defaultvalue ?? item.value]));
+  return { prices: parsePrices(tool?.[0]), defaults };
 }
 
-/** The row for the settings you will send: one whose inputs all match, or else the row without inputs. */
-export function priceFor(prices: PriceRow[], params: Record<string, unknown>): PriceRow | undefined {
-  const matches = (row: PriceRow) =>
-    Object.entries(row.inputs ?? {}).every(([key, value]) => String(params[key]) === String(value));
-  return (
-    prices.find((row) => Object.keys(row.inputs ?? {}).length > 0 && matches(row)) ??
-    prices.find((row) => Object.keys(row.inputs ?? {}).length === 0)
-  );
+/**
+ * The row Wiro bills these settings with: the first whose inputs all match, a setting you leave out at the model's
+ * default. `QUANTITY:2` matches 2 files or more, and the matching row that asks for the most files wins.
+ */
+export function priceFor({ prices, defaults }: ModelPrices, params: Record<string, unknown>): PriceRow | undefined {
+  let best: PriceRow | undefined;
+  let most = -1;
+  for (const row of prices) {
+    let files = 0;
+    const matches = Object.entries(row.inputs ?? {}).every(([key, value]) => {
+      const setting = params[key] ?? defaults[key];
+      const quantity = /^QUANTITY:(\d+)$/.exec(String(value))?.[1];
+      if (quantity === undefined) return String(setting) === String(value);
+      files += Number(quantity);
+      return [setting].flat().filter(Boolean).length >= Number(quantity);
+    });
+    if (matches && files > most) [best, most] = [row, files];
+  }
+  return best;
 }
 
-/** "$0.005 per run", "$0.00008 per prompt character"; a price charged by usage shows its rates. */
+/** "$0.005 per run", "$0.00008 per prompt character", "Free"; a price charged by usage shows its rates. */
 export function priceLabel(row: PriceRow): string {
   if (!PER[row.priceMethod]) return row.note ?? 'set when the run ends';
+  if (!row.price && !row.priceInput) return 'Free';
   const label = `$${row.price} ${PER[row.priceMethod]}`;
   if (row.priceMethod !== 'per-output-file' || !row.priceInput) return label;
   return `${label}, plus $${row.priceInput} per input image, on every output file`;

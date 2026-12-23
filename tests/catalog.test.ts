@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getModel, listCategory, listModels, searchModels } from '@/lib/wiro/catalog';
 import { bodyOf, headersOf, jsonResponse, routeFetch, toolItem } from './helpers';
 
+beforeEach(() => {
+  vi.stubEnv('WIRO_API_KEY', '');
+  vi.stubEnv('WIRO_API_SECRET', '');
+});
+
 describe('listCategory', () => {
-  it('lists a category from Tool/List, without a key, leaving out hidden and live models', async () => {
+  it('lists a category from Tool/List, without a key when none is set, leaving out hidden and live models', async () => {
     const calls = routeFetch(() =>
       jsonResponse({
         result: true,
@@ -114,6 +119,36 @@ describe('getModel', () => {
     const model = await getModel('pruna/converter');
     expect(model?.pricing).toMatchObject({ discount: 50, fileInputs: ['inputImage'] });
     expect(model?.price).toBe('$0.005 / output (50% off)');
+  });
+
+  it('shows the discount of the account the key belongs to, and never to the next key', async () => {
+    const discounts: Record<string, number> = { 'key-a': 20, 'key-b': 50 };
+    const calls = routeFetch((call) => {
+      const discount = discounts[headersOf(call).get('x-api-key') ?? ''] ?? null;
+      const item = toolItem({
+        cleanslugproject: 'own-offer',
+        discount,
+        dynamicprice: '[{"price":0.12,"priceMethod":"per-run"}]',
+      });
+      return jsonResponse({ result: true, total: 1, tool: [item] });
+    });
+    const prices = async () => [
+      (await listCategory('test-own-offer'))[0].price,
+      (await searchModels('own offer'))[0].price,
+      (await getModel('pruna/own-offer'))?.price,
+    ];
+
+    expect(await prices()).toEqual(Array(3).fill('$0.12 / run'));
+    vi.stubEnv('WIRO_API_KEY', 'key-a');
+    vi.stubEnv('WIRO_API_SECRET', 'secret-a');
+    expect(await prices()).toEqual(Array(3).fill('$0.096 / run (20% off)'));
+    expect(await prices()).toEqual(Array(3).fill('$0.096 / run (20% off)'));
+    vi.stubEnv('WIRO_API_KEY', 'key-b');
+    vi.stubEnv('WIRO_API_SECRET', '');
+    expect(await prices()).toEqual(Array(3).fill('$0.06 / run (50% off)'));
+
+    expect(calls).toHaveLength(9); // one for each question and key, the second round with key-a came from the cache
+    expect(calls.slice(3, 6).every((call) => headersOf(call).get('x-signature'))).toBe(true);
   });
 
   it('returns null for models that are unknown, hidden or not a slug', async () => {

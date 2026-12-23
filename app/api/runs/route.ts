@@ -57,9 +57,10 @@ export async function POST(request: Request) {
           { status: 403 },
         );
       }
-      if (price.amount > limit + 1e-9) {
+      if ((price.most ?? price.amount) > limit + 1e-9) {
+        const cost = price.most === undefined ? `costs ${price.label}` : `can cost up to ${formatUsd(price.most)}`;
         return Response.json(
-          { error: `This run costs ${price.label}, more than this app's limit of ${formatUsd(limit)} per run.` },
+          { error: `This run ${cost}, more than this app's limit of ${formatUsd(limit)} per run.` },
           { status: 403 },
         );
       }

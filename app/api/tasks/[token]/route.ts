@@ -32,12 +32,12 @@ async function withCharge(task: WiroTask, token: string): Promise<WiroTask> {
 /**
  * Speech-to-text and other text models often return their answer as a small
  * .txt or .srt file. The page shows it inline, so it is read here, once the
- * task is done, and only from the Wiro AI CDN.
+ * task is done, and only from the Wiro AI CDN or the API's file links.
  */
 async function withTextFile(view: TaskView): Promise<TaskView> {
   if (!view.done || view.text) return view;
   const file = view.outputs.find((output) => output.kind === 'text');
-  if (!file || !/^https:\/\/cdn\d*\.wiro\.ai\//.test(file.url)) return view;
+  if (!file || !/^https:\/\/(cdn\d*\.wiro\.ai|api\.wiro\.ai\/v1\/File)\//.test(file.url)) return view;
   try {
     const response = await fetch(file.url, {
       headers: { 'User-Agent': USER_AGENT },

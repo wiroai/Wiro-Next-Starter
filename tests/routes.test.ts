@@ -457,6 +457,21 @@ describe('GET /api/tasks/[token]', () => {
     await expect(response.json()).resolves.toMatchObject({ stage: 'done', text: 'Hello from the transcript.' });
   });
 
+  it('reads a text output behind a file link of the API, without the key', async () => {
+    const url = 'https://api.wiro.ai/v1/File/aB3dE5gH7jK9mN1pQ3sT5vW7xY9zA1/out.txt';
+    const calls = routeFetch((call) =>
+      call.url === url
+        ? new Response('Hello from the transcript.', { status: 200 })
+        : jsonResponse({
+            result: true,
+            tasklist: [{ status: 'task_postprocess_end', pexit: '0', outputs: [{ name: 'out.txt', url }] }],
+          }),
+    );
+    const response = await taskGet(new Request('http://localhost/api/tasks/tok_text789'), context('tok_text789'));
+    await expect(response.json()).resolves.toMatchObject({ stage: 'done', text: 'Hello from the transcript.' });
+    expect(headersOf(calls[1]).has('x-api-key')).toBe(false);
+  });
+
   it('never reads text files from other hosts', async () => {
     const calls = routeFetch(() =>
       jsonResponse({
